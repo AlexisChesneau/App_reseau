@@ -133,6 +133,22 @@ try {
   }
   check('Toujours 3 câbles', (await page.locator('line[data-link]').count()) === 3);
 
+  // --- Carte réseau : pavé numérique de l'iPhone (virgule au lieu du point), aucune adresse d'exemple ---
+  await tapDevice('PC1');
+  await tapText('Carte réseau');
+  const ipField = page.getByLabel('Adresse IPv4');
+  check('Champs d\'adresse vides, sans adresse d\'exemple', (await page.locator('.nic input.input').evaluateAll((els) => els.every((e) => !(e as HTMLInputElement).placeholder))));
+  await ipField.pressSequentially('192,168,10,11');
+  check('Virgule tapée → point (pavé numérique iPhone)', (await ipField.inputValue()) === '192.168.10.11', await ipField.inputValue());
+  check('Pavé numérique et pas de suggestions de contacts', (await ipField.getAttribute('inputmode')) === 'decimal' && (await ipField.getAttribute('autocomplete')) === 'off');
+  await page.getByLabel('Masque de sous-réseau').pressSequentially('255,255,255,0');
+  await tapText('Appliquer');
+  await shot('02b-carte-reseau-virgule');
+  await tapText('Terminal');
+  await term('ipconfig');
+  check('L\'adresse tapée avec des virgules est bien appliquée', (await termText()).includes('192.168.10.11'));
+  await back();
+
   // --- Renommer ---
   await tapDevice('R1');
   await page.waitForSelector('.term');

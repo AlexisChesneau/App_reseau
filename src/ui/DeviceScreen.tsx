@@ -92,6 +92,14 @@ export function RenameSheet({ id, current, onClose }: { id: string; current: str
   );
 }
 
+/**
+ * Champs d'adresse IP : pavé numérique du téléphone. Sur un iPhone en français, ce pavé n'a pas de point,
+ * seulement une virgule : la virgule est donc transformée en point.
+ * Pas d'adresse d'exemple dans le champ, et pas de suggestions de contacts.
+ */
+const IP_INPUT = { className: 'input', inputMode: 'decimal', autoComplete: 'off', autoCorrect: 'off', autoCapitalize: 'off', spellCheck: false } as const;
+const ipText = (v: string) => v.trim().replace(/,/g, '.').replace(/[^0-9.]/g, '');
+
 const MASKS = ['255.255.255.0', '255.255.255.128', '255.255.255.192', '255.255.255.252', '255.255.0.0'];
 
 function NicForm({ dev }: { dev: LaptopDevice }) {
@@ -157,18 +165,18 @@ function NicForm({ dev }: { dev: LaptopDevice }) {
       </div>
       <div className="field">
         <label htmlFor="ip">Adresse IPv4</label>
-        <input id="ip" className="input" inputMode="decimal" value={ip} placeholder="192.168.10.11" onChange={(e) => setIp(e.target.value.trim())} />
+        <input id="ip" {...IP_INPUT} value={ip} onChange={(e) => setIp(ipText(e.target.value))} />
       </div>
       <div className="field">
         <label htmlFor="mask">Masque de sous-réseau</label>
-        <input id="mask" className="input" inputMode="decimal" value={mask} placeholder="255.255.255.0" onChange={(e) => setMask(e.target.value.trim())} />
+        <input id="mask" {...IP_INPUT} value={mask} onChange={(e) => setMask(ipText(e.target.value))} />
         <div className="chips">
           {MASKS.map((m) => <button key={m} className="chip" onClick={() => setMask(m)}>/{maskBits(m)} {m.replace('255.255.', '…')}</button>)}
         </div>
       </div>
       <div className="field">
         <label htmlFor="gw">Passerelle par défaut</label>
-        <input id="gw" className="input" inputMode="decimal" value={gw} placeholder="192.168.10.1" onChange={(e) => setGw(e.target.value.trim())} />
+        <input id="gw" {...IP_INPUT} value={gw} onChange={(e) => setGw(ipText(e.target.value))} />
       </div>
       {msg && <div className={`msg ${msg.kind}`}>{msg.text}</div>}
       <button className="btn primary block" onClick={apply}>Appliquer</button>
