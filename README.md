@@ -31,8 +31,8 @@ Une PWA ne s'installe et ne fonctionne hors ligne que si elle est servie en **HT
 
 | Dossier | Rôle | Dépend de l'interface ? |
 |---|---|---|
-| `src/engine/` | Moteur réseau : équipements, câbles, ARP, commutation, VLAN 802.1Q (trunk, VLAN natif, DTP simplifié, STP simplifié par VLAN), sous-interfaces, routage statique et OSPF, TTL, ping/traceroute, ACL (`acl.ts`), NAT (`nat.ts`), DHCP (`dhcp.ts`), SSH (`ssh.ts`), pare-feu à états (`fw.ts`), diagnostics, config running/startup, export/import | Non |
-| `src/terminal/` | Terminaux : analyseur de commandes (abréviations, `?`, Tab, erreurs), commandes IOS (`ios/`), commandes du pare-feu (`fw/`), invite de commandes du laptop avec client SSH (`laptop/`) | Non |
+| `src/engine/` | Moteur réseau : équipements, câbles, ARP, commutation, VLAN 802.1Q (trunk, VLAN natif, DTP simplifié, STP simplifié par VLAN), sous-interfaces, routage statique et OSPF, TTL, ping/traceroute, ACL (`acl.ts`), NAT (`nat.ts`), DHCP sur routeur ou serveur (`dhcp.ts`), DNS et Web des serveurs (`apps.ts`), SSH (`ssh.ts`), pare-feu à états (`fw.ts`), diagnostics, config running/startup, export/import | Non |
+| `src/terminal/` | Terminaux : analyseur de commandes (abréviations, `?`, Tab, erreurs), commandes IOS (`ios/`), commandes du pare-feu (`fw/`), invite de commandes des postes (laptop, poste fixe, serveur) avec ping/tracert par nom, nslookup et client SSH (`laptop/`) | Non |
 | `src/labs/` | Labs : consigne, plan d'adressage, indices, vérifications fonctionnelles, correction | Non |
 | `src/ui/` | Interface React : schéma SVG, terminal tactile, panneaux | Oui |
 | `src/storage/` | Sauvegarde dans IndexedDB | — |
@@ -54,4 +54,5 @@ Le moteur et le terminal se testent sans navigateur (`npm test`).
 - **Pare-feu à états** : il garde une table des connexions (`show conn`). Une réponse passe seulement si sa demande est passée avant. Choix assumé : ICMP est suivi comme une connexion (comme avec `inspect icmp`), sinon le ping ne reviendrait jamais et les exercices seraient incompréhensibles.
 - **Mots de passe** : `enable secret` et `username … secret` sont stockés sous une empreinte de la forme `$1$…`. C'est une imitation pour l'affichage, pas un vrai chiffrement.
 - **Ping au rythme réel** : le résultat est calculé d'un coup (le moteur reste testable), puis l'écran affiche chaque ligne au moment où elle arriverait en vrai : une réponse par seconde sous Windows, 4 s pour un « Délai d'attente », « ! » rapides et « . » de 2 s sur IOS. Le premier ping vers un autre réseau est souvent perdu pendant la résolution ARP du routeur, comme en vrai. ^C affiche tout de suite la fin (sur un vrai PC, ^C arrêterait le ping).
+- **Poste fixe et serveur** : laptop, poste fixe et serveur partagent le même modèle (une carte réseau configurée comme sous Windows). Le serveur ajoute un onglet Services : DHCP (pools), DNS (nom → adresse) et Web (une page en texte simple). Chaque requête DNS ou web est un vrai paquet (UDP 53, TCP 80) : les ACL, la NAT et le pare-feu s'y appliquent, et un blocage est expliqué comme pour un ping. Le navigateur des postes n'affiche que du texte (pas de HTML), ce qui évite tout risque d'injection.
 - **Vérification des labs par le résultat** : on teste ce qui marche (pings simulés, état des interfaces), pas une liste de commandes précise. Toute solution qui fonctionne est donc acceptée.

@@ -4,8 +4,7 @@
 
 import {
   addLink, analyze, computeOspf, createDevice, emptyNetwork, routingTable, saveConfig,
-  type IosDevice, type LaptopDevice, type Network, type SwitchDevice,
-} from '../engine';
+  type IosDevice, type LaptopDevice, type Network, type SwitchDevice, isHost } from '../engine';
 import { customCheck, dev, pingCheck, savedCheck } from './checks';
 import type { AddressRow, Lab, LabState } from './types';
 
@@ -143,7 +142,7 @@ const neighborsCheck = customCheck('R1 et R2 sont voisins OSPF (état FULL)', (n
 
 const learnedCheck = customCheck('R1 apprend le réseau de l\'agence B par OSPF', (net) => {
   const r1 = dev(net, 'R1');
-  if (!r1 || r1.kind === 'laptop') return { ok: false, detail: 'R1 introuvable.' };
+  if (!r1 || isHost(r1)) return { ok: false, detail: 'R1 introuvable.' };
   const rt = routingTable(analyze(net), r1).find((r) => r.network === '192.168.30.0');
   if (rt?.type === 'O') return { ok: true };
   if (rt?.type === 'S') return { ok: false, detail: 'La route vers 192.168.30.0 est statique : dans ce lab, retirez-la (no ip route ...) et laissez OSPF faire.' };

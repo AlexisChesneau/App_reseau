@@ -3,6 +3,7 @@
 import { displayName, ifaceOrder, portMac, shortIf } from './devices';
 import { computeOspf } from './ospf';
 import type { Device, IfConfig, IosDevice, Link, LinkEnd, Network, SwitchDevice } from './types';
+import { isHost } from './types';
 import { isIos } from './types';
 import { allowedSet, isSubif, isSvi, parentPort, sviVlan, vlanExists, vlanIds } from './vlan';
 
@@ -55,7 +56,7 @@ export function linkOrder(id: string): number {
 }
 
 export function isAdminUp(d: Device, port: string): boolean {
-  if (d.kind === 'laptop') return true;
+  if (isHost(d)) return true;
   const c = d.running.interfaces[port];
   return c ? !c.shutdown : false;
 }
@@ -421,7 +422,7 @@ export function settle(net: Network): void {
 
 /** Interfaces portant une adresse IP, sans tenir compte de leur état. */
 export function ipInterfacesRaw(d: Device): { iface: string; ip: string; mask: string; mac: string }[] {
-  if (d.kind === 'laptop') {
+  if (isHost(d)) {
     const c = d.ipConfig;
     const mac = d.ports[0]?.mac ?? '';
     return c.ip && c.mask ? [{ iface: d.ports[0]?.name ?? 'Ethernet', ip: c.ip, mask: c.mask, mac }] : [];

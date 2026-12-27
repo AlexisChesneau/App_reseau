@@ -6,6 +6,7 @@ import {
   settle, snapshotStatus, statusLogs, traceroute, ipToInt, maskToPrefix,
   analyze, ospfRouterId, checkSecret,
   type ConsoleLog, type IfConfig, type IosDevice, type Network, type StaticRoute, type SwitchDevice,
+  isHost,
 } from '../../engine';
 import { diagLines } from '../diag';
 import { trimTrace } from '../trace';
@@ -833,7 +834,7 @@ export class IosTerminal implements Terminal {
 
   private get dev(): IosDevice {
     const d = this.env.net.devices[this.env.deviceId];
-    if (!d || d.kind === 'laptop' || d.kind === 'firewall') throw new Error('Équipement IOS introuvable');
+    if (!d || isHost(d) || d.kind === 'firewall') throw new Error('Équipement IOS introuvable');
     return d;
   }
 

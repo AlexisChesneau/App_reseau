@@ -3,7 +3,7 @@
 import { useRef, useState } from 'react';
 import {
   analyze, formatVlanList, maskToPrefix, portOp, shortIf, subifsOf,
-  type Device, type DeviceKind, type Topo,
+  type Device, type DeviceKind, type Topo, isHost,
 } from '../engine';
 import { LABS, STEP_TITLES, UPCOMING_LABS } from '../labs';
 import { Icon } from './icons';
@@ -15,6 +15,8 @@ export function AddSheet({ onAdd, onClose }: { onAdd: (k: DeviceKind) => void; o
     ['router', 'Routeur', '3 ports G0/0 à G0/2, éteints par défaut'],
     ['switch', 'Switch L2', '24 ports Fa + 2 ports Gi, actifs, VLAN 1'],
     ['laptop', 'Laptop', 'Une carte réseau, IP fixe ou DHCP'],
+    ['pc', 'Poste fixe', 'PC de bureau : une carte réseau filaire, navigateur web'],
+    ['server', 'Serveur', 'Services DHCP, DNS et Web à configurer'],
     ['firewall', 'Pare-feu', '3 ports G0/0 à G0/2 : inside (100), dmz (50), outside (0) à nommer'],
   ];
   return (
@@ -33,7 +35,7 @@ export function AddSheet({ onAdd, onClose }: { onAdd: (k: DeviceKind) => void; o
 
 /** Rôle d'une extrémité de câble : port en accès / trunk, sous-interfaces, carte réseau. */
 function endRole(topo: Topo, d: Device, port: string): string {
-  if (d.kind === 'laptop') return 'carte réseau (trames sans étiquette)';
+  if (isHost(d)) return 'carte réseau (trames sans étiquette)';
   if (d.kind === 'switch') {
     const op = portOp(topo, d, port);
     if (op.mode === 'access') return `accès, VLAN ${op.accessVlan}${op.admin.startsWith('dynamic') ? ` (mode ${op.admin})` : ''}`;
@@ -211,6 +213,13 @@ export function AboutSheet({ onClose }: { onClose: () => void }) {
         <li>Table des connexions : show conn, show xlate, clear conn ; les réponses passent sans règle</li>
         <li>Le pare-feu ne décrémente pas le TTL : il n'apparaît pas dans tracert</li>
       </ul>
+      <h3>Poste fixe et serveur</h3>
+      <ul>
+        <li>Poste fixe : comme le laptop (carte réseau filaire, IP fixe ou DHCP, même terminal), avec un navigateur web</li>
+        <li>Serveur : onglet Services avec DHCP (pools : passerelle, DNS, première adresse, masque, nombre de clients), DNS (nom → adresse) et Web (une page)</li>
+        <li>Carte réseau : champ Serveur DNS ; terminal : ping et tracert par nom, nslookup nom [serveur]</li>
+        <li>Chaque requête DNS (UDP 53) ou web (TCP 80) est un vrai paquet : ACL, NAT et pare-feu s'appliquent, et un blocage est expliqué</li>
+      </ul>
       <h3>Limites connues</h3>
       <ul>
         <li>STP simplifié, calculé VLAN par VLAN : un lien qui crée une boucle est bloqué pour ce VLAN, sans élection ni délai.</li>
@@ -226,6 +235,8 @@ export function AboutSheet({ onClose }: { onClose: () => void }) {
         <li>Les commandes IOS non gérées sont signalées comme telles, jamais simulées.</li>
         <li>« Annuler » concerne le schéma (ajout, déplacement, câble, nom, suppression), pas les commandes tapées.</li>
         <li>Les temps de ping sont indicatifs (1 ms par routeur traversé).</li>
+        <li>Serveur : DNS avec enregistrements A seulement (pas de recherche inverse, pas de redirection vers d'autres serveurs DNS) ; site web en texte simple, http:// seulement (pas de HTTPS) ; pas de FTP ni de messagerie ; pas de SSH vers un serveur.</li>
+        <li>Les routeurs ne font pas de résolution de noms (ping par nom depuis IOS non géré).</li>
       </ul>
     </Sheet>
   );

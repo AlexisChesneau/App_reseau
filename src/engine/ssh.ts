@@ -5,6 +5,7 @@ import { travelRetry, type Packet } from './l3';
 import { analyze, settle } from './network';
 import { checkSecret } from './secret';
 import type { Diagnostic, IosDevice, LineConfig, Network } from './types';
+import { isHost, hostWord } from './types';
 
 export const DEFAULT_VTY: LineConfig = { login: 'line' };
 
@@ -36,11 +37,11 @@ export function sshConnect(net: Network, fromId: string, dst: string): SshAttemp
   if (go.type === 'dropped') return { status: go.local === 'general-failure' ? 'general-failure' : 'timeout', diag: go.diag, direction: 'aller' };
   if (go.type === 'icmp') return { status: 'timeout', diag: go.diag, direction: 'aller' };
   const d = go.device;
-  if (d.kind === 'laptop' || d.kind === 'firewall') {
+  if (isHost(d) || d.kind === 'firewall') {
     return {
       status: 'refused',
-      diag: d.kind === 'laptop'
-        ? { device: d.label, reason: `${d.label} est un laptop : il n'a pas de serveur SSH.`, hint: 'On se connecte en SSH à un routeur ou à un switch.' }
+      diag: isHost(d)
+        ? { device: d.label, reason: d.kind === 'server' ? `Le simulateur ne gère pas SSH vers un serveur (${d.label}).` : `${d.label} est un ${hostWord(d)} : il n'a pas de serveur SSH.`, hint: 'On se connecte en SSH à un routeur ou à un switch.' }
         : { device: d.label, reason: `L'administration SSH du pare-feu ${d.label} n'est pas gérée par le simulateur.`, hint: 'Configurez le pare-feu depuis sa console (touchez-le sur le schéma).' },
     };
   }

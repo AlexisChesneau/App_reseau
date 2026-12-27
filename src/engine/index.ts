@@ -16,3 +16,4 @@ export * from './dhcp';
 export * from './secret';
 export * from './ssh';
 export * from './fw';
+export * from './apps';

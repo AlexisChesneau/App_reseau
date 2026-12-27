@@ -2,8 +2,7 @@
 
 import {
   addLink, createDevice, emptyNetwork, saveConfig, upIpInterfaces, analyze,
-  type IosDevice, type LaptopDevice, type Network,
-} from '../engine';
+  type IosDevice, type LaptopDevice, type Network, isHost } from '../engine';
 import { customCheck, dev, hostnameCheck, linkedCheck, pingCheck, savedCheck } from './checks';
 import type { Lab, LabState } from './types';
 
@@ -77,7 +76,7 @@ export const lanLab: Lab = {
     hostnameCheck('SW1', 'SW1'),
     customCheck('R1 : interface active en 192.168.10.1/24 avec une description', (net) => {
       const r = dev(net, 'R1');
-      if (!r || r.kind === 'laptop') return { ok: false, detail: 'R1 introuvable.' };
+      if (!r || isHost(r)) return { ok: false, detail: 'R1 introuvable.' };
       const i = upIpInterfaces(analyze(net), r).find((x) => x.ip === '192.168.10.1' && x.mask === MASK);
       if (!i) return { ok: false, detail: 'Aucune interface de R1 n\'est à la fois active (up/up) et en 192.168.10.1 255.255.255.0. Vérifiez « show ip interface brief ».' };
       if (!r.running.interfaces[i.iface]?.description) return { ok: false, detail: `Ajoutez une description sur ${i.iface} : description LAN` };

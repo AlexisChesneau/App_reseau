@@ -9,7 +9,7 @@
     "preview": "vite preview",
     "test": "vitest run",
     "typecheck": "tsc -b",
-    "test:ui": "vite build && node --experimental-strip-types --no-warnings scripts/ui-check.ts && node --experimental-strip-types --no-warnings scripts/ui-check-qa.ts",
+    "test:ui": "vite build && node --experimental-strip-types --no-warnings scripts/ui-check.ts && node --experimental-strip-types --no-warnings scripts/ui-check-qa.ts && node --experimental-strip-types --no-warnings scripts/ui-check-servers.ts",
     "icons": "node --experimental-strip-types --no-warnings scripts/make-icons.ts"
   },
   "dependencies": {

@@ -2,6 +2,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Icon } from './icons';
+import { isHost } from '../engine';
 import { store } from './store';
 
 interface Props {
@@ -28,7 +29,7 @@ export function TerminalView({ deviceId, version, wrap, font }: Props) {
     if (store.lines(deviceId).length) return;
     const d = store.net.devices[deviceId];
     if (!d) return;
-    store.append(deviceId, d.kind === 'laptop'
+    store.append(deviceId, isHost(d)
       ? [{ text: 'Invite de commandes — tapez help pour la liste des commandes.', kind: 'note' }, { text: '', kind: 'out' }]
       : [{ text: `Console de ${d.label}. Touche ? = aide, Tab = compléter.`, kind: 'note' }, { text: 'Press RETURN to get started!', kind: 'out' }, { text: '', kind: 'out' }]);
   }, [deviceId]);

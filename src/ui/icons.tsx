@@ -39,6 +39,33 @@ export function DeviceGlyph({ kind }: { kind: DeviceKind }) {
       </g>
     );
   }
+  if (kind === 'pc') {
+    return (
+      <g>
+        {/* écran sur pied : le poste fixe */}
+        <rect x="-24" y="-24" width="48" height="32" rx="3" fill="#3a3352" stroke="#c4a7ff" strokeWidth="2" />
+        <rect x="-19" y="-19" width="38" height="22" rx="1.5" fill="#1b2235" />
+        <path d="M-5 8 L-7 17 H7 L5 8" fill="#4a4266" stroke="#c4a7ff" strokeWidth="2" strokeLinejoin="round" />
+        <path d="M-15 19 H15" stroke="#c4a7ff" strokeWidth="3" strokeLinecap="round" />
+      </g>
+    );
+  }
+  if (kind === 'server') {
+    return (
+      <g>
+        {/* tour avec trois tiroirs et leurs voyants : le serveur */}
+        <rect x="-17" y="-27" width="34" height="54" rx="4" fill="#1f4a3a" stroke="#7fe3a0" strokeWidth="2" />
+        <g stroke="#dfffee" strokeWidth="2.5" strokeLinecap="round">
+          <path d="M-10 -15 H4 M-10 -2 H4 M-10 11 H4" />
+        </g>
+        <g fill="#7fe3a0">
+          <circle cx="10" cy="-15" r="2.2" />
+          <circle cx="10" cy="-2" r="2.2" />
+          <circle cx="10" cy="11" r="2.2" />
+        </g>
+      </g>
+    );
+  }
   return (
     <g>
       <rect x="-21" y="-20" width="42" height="28" rx="3" fill="#3b3f4a" stroke="#ffcf7a" strokeWidth="2" />

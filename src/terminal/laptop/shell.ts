@@ -1,8 +1,8 @@
 // Invite de commandes du laptop (style Windows, en français).
 
 import {
-  analyze, hashSecret, ifState, isApipa, isIpv4, macWindows, ping, releaseLaptop, renewLaptop, settle, sshAuth, sshConnect, traceroute,
-  type ConsoleLog, type IosDevice, type LaptopDevice, type Network,
+  analyze, dnsQuery, hashSecret, ifState, isDnsName, isApipa, isIpv4, macWindows, ping, releaseLaptop, renewLaptop, settle, sshAuth, sshConnect, traceroute,
+  type ConsoleLog, type DnsAnswer, type IosDevice, type LaptopDevice, type Network, isHost,
 } from '../../engine';
 import { diagBlock, diagLines } from '../diag';
 import { IosTerminal } from '../ios/ios';
@@ -15,9 +15,10 @@ const COMMANDS: [string, string][] = [
   ['help', 'Liste des commandes'],
   ['ipconfig', 'ipconfig [/all] : configuration IP'],
   ['ipconfig', 'ipconfig /renew | /release : DHCP'],
-  ['ping', 'ping [-n nombre] adresse : teste la connexion'],
+  ['nslookup', 'nslookup nom [serveur] : interroge le serveur DNS'],
+  ['ping', 'ping [-n nombre] adresse ou nom : teste la connexion'],
   ['ssh', 'ssh -l utilisateur adresse : administration à distance'],
-  ['tracert', 'tracert adresse : affiche le chemin'],
+  ['tracert', 'tracert adresse ou nom : affiche le chemin'],
 ];
 
 /** Nom d'utilisateur Windows utilisé par ssh quand on n'en donne pas. */
@@ -26,7 +27,6 @@ const WIN_USER = 'utilisateur';
 /** Commandes Windows réelles que le simulateur ne gère pas (on le dit franchement). */
 const KNOWN_UNSUPPORTED: Record<string, string> = {
   netsh: 'Configurez l\'adresse IP dans l\'onglet « Carte réseau ».',
-  nslookup: 'Pas de DNS dans ce simulateur.',
   route: '',
   netstat: '',
   telnet: 'Utilisez ssh.',
@@ -70,7 +70,7 @@ export class LaptopTerminal implements Terminal {
 
   private get dev(): LaptopDevice {
     const d = this.net.devices[this.deviceId];
-    if (!d || d.kind !== 'laptop') throw new Error('Laptop introuvable');
+    if (!d || !isHost(d)) throw new Error('Laptop introuvable');
     return d;
   }
 
@@ -112,6 +112,7 @@ export class LaptopTerminal implements Terminal {
       case 'ipconfig': res = this.ipconfig(args); break;
       case 'ping': res = this.ping(args); break;
       case 'tracert': res = this.tracert(args); break;
+      case 'nslookup': res = this.nslookup(args); break;
       case 'arp': res = this.arp(args); break;
       case 'ssh': return [echo, ...this.ssh(args)];
       case 'help':
@@ -215,9 +216,14 @@ export class LaptopTerminal implements Terminal {
       target = target.slice(at + 1);
     }
     user ??= WIN_USER;
-    if (!isIpv4(target)) return [out(`ssh: Could not resolve hostname ${target.toLowerCase()}: Hôte inconnu.`), note('Pas de DNS dans le simulateur : utilisez l\'adresse IP.'), out('')];
+    let ip = target;
+    if (!isIpv4(target)) {
+      const dns = dnsQuery(this.net, this.deviceId, target);
+      if (!dns.ip) return [out(`ssh: Could not resolve hostname ${target.toLowerCase()}: Hôte inconnu.`), ...dnsDiag(dns), out('')];
+      ip = dns.ip;
+    }
     const host = target;
-    const c = sshConnect(this.net, this.deviceId, host);
+    const c = sshConnect(this.net, this.deviceId, ip);
     const fail = (msg: string) => [out(msg), ...(c.diag ? diagBlock(c.diag, c.direction, c.direction ? undefined : 'Connexion SSH refusée') : []), out('')];
     switch (c.status) {
       case 'timeout': return fail(`ssh: connect to host ${host} port 22: Connection timed out`);
@@ -240,7 +246,7 @@ export class LaptopTerminal implements Terminal {
         note('Les clés RSA de l\'équipement ont été régénérées (ou ce n\'est plus le même équipement) : le simulateur accepte la nouvelle clé.'), ...login()];
     }
     this.hostKey = { host, then: login };
-    return [out(`The authenticity of host '${host} (${host})' can't be established.`), out(`RSA key fingerprint is ${fp}.`)];
+    return [out(`The authenticity of host '${host} (${ip})' can't be established.`), out(`RSA key fingerprint is ${fp}.`)];
   }
 
   private password(raw: string): OutLine[] {
@@ -274,11 +280,20 @@ export class LaptopTerminal implements Terminal {
       } else target = a;
     }
     if (!target) return [out('Utilisation : ping [-n nombre] adresse')];
+    let shown = target;
     if (!isIpv4(target)) {
-      return [out(`La requête Ping n'a pas pu trouver l'hôte ${target}. Vérifiez le nom et essayez à nouveau.`)];
+      // Comme Windows : le nom est d'abord traduit en adresse par le serveur DNS.
+      const dns = dnsQuery(this.net, this.deviceId, target);
+      if (!dns.ip) {
+        const l = out(`La requête Ping n'a pas pu trouver l'hôte ${target}. Vérifiez le nom et essayez à nouveau.`);
+        l.wait = dnsWait(dns);
+        return [l, ...dnsDiag(dns)];
+      }
+      shown = `${dns.name} [${dns.ip}]`;
+      target = dns.ip;
     }
     const r = ping(this.net, this.deviceId, target, count);
-    const lines: OutLine[] = [out(''), out(`Envoi d'une requête 'Ping'  ${target} avec 32 octets de données :`)];
+    const lines: OutLine[] = [out(''), out(`Envoi d'une requête 'Ping'  ${shown} avec 32 octets de données :`)];
     let received = 0;
     const times: number[] = [];
     // Affichage progressif comme sous Windows : une requête par seconde ; une requête
@@ -328,13 +343,23 @@ export class LaptopTerminal implements Terminal {
   }
 
   private tracert(args: string[]): OutLine[] {
-    const target = args.find((a) => !a.startsWith('-'));
+    let target = args.find((a) => !a.startsWith('-'));
     const opt = args.find((a) => a.startsWith('-'));
     if (opt) return [err(`Option « ${opt} » non gérée par le simulateur.`)];
     if (!target) return [out('Utilisation : tracert adresse')];
-    if (!isIpv4(target)) return [out(`Impossible de résoudre le nom système cible ${target}.`)];
+    let shown = target;
+    if (!isIpv4(target)) {
+      const dns = dnsQuery(this.net, this.deviceId, target);
+      if (!dns.ip) {
+        const l = out(`Impossible de résoudre le nom système cible ${target}.`);
+        l.wait = dnsWait(dns);
+        return [l, ...dnsDiag(dns)];
+      }
+      shown = `${dns.name} [${dns.ip}]`;
+      target = dns.ip;
+    }
     const { hops, cut } = trimTrace(traceroute(this.net, this.deviceId, target));
-    const lines: OutLine[] = [out(''), out(`Détermination de l'itinéraire vers ${target} avec un maximum de 30 sauts.`), out('')];
+    const lines: OutLine[] = [out(''), out(`Détermination de l'itinéraire vers ${shown} avec un maximum de 30 sauts.`), out('')];
     const cell = (p: { status: string; hops: number }) =>
       p.status === 'ok' || p.status === 'ttl-exceeded' || p.status === 'unreachable'
         ? (p.hops === 0 ? '<1 ms' : `${p.hops} ms`).padStart(6) + '  '
@@ -361,6 +386,35 @@ export class LaptopTerminal implements Terminal {
     const last = hops[hops.length - 1];
     if (last && !last.probes.some((p) => p.status === 'ok')) lines.push(...diagLines(last.probes));
     return lines;
+  }
+
+  // --- DNS ---------------------------------------------------------------------
+  private nslookup(args: string[]): OutLine[] {
+    const opt = args.find((a) => a.startsWith('-'));
+    if (opt) return [err(`Option « ${opt} » non gérée par le simulateur. Forme gérée : nslookup nom [serveur].`)];
+    const [name, server, extra] = args;
+    if (!name) return [err('Le mode interactif de nslookup n\'est pas géré par le simulateur : tapez nslookup <nom> [serveur].')];
+    if (extra) return [out('Utilisation : nslookup nom [serveur]')];
+    if (isIpv4(name)) return [err('La recherche inverse (adresse → nom) n\'est pas gérée par le simulateur : nslookup <nom>.')];
+    if (server && !isIpv4(server)) return [err('Indiquez le serveur DNS par son adresse IP (nslookup nom 192.168.1.10).')];
+    if (!isDnsName(name)) return [out(`*** UnKnown ne parvient pas à trouver ${name} : Nom non valide`)];
+    const a = dnsQuery(this.net, this.deviceId, name, server);
+    if (a.status === 'no-server') {
+      return [out('*** Le serveur par défaut n\'est pas disponible : aucun serveur DNS configuré.'), ...dnsDiag(a)];
+    }
+    const head = [out('Serveur :   UnKnown'), out(`Address:  ${a.server}`), out('')];
+    if (a.status === 'ok') {
+      const lines = [...head, out(`Nom :    ${a.name}`), out(`Address:  ${a.ip}`)];
+      lines[0]!.wait = 30;
+      return lines;
+    }
+    if (a.status === 'nxdomain') return [...head, out(`*** UnKnown ne parvient pas à trouver ${a.name} : Non-existent domain`), ...dnsDiag(a)];
+    // Pas de réponse : nslookup attend 2 s par essai.
+    const t1 = out('DNS request timed out.');
+    t1.wait = 2000;
+    const t2 = out('DNS request timed out.');
+    t2.wait = 2000;
+    return [t1, out('    timeout was 2 seconds.'), ...head, t2, out('    timeout was 2 seconds.'), out(`*** Le délai de la requête vers UnKnown a expiré`), ...dnsDiag(a)];
   }
 
   private arp(args: string[]): OutLine[] {
@@ -408,4 +462,15 @@ export class LaptopTerminal implements Terminal {
     }
     return [{ text: this.prompt() + line + '^C', kind: 'echo' }];
   }
+}
+
+/** Explication d'un échec de résolution DNS. */
+function dnsDiag(a: DnsAnswer): OutLine[] {
+  return a.diag ? diagBlock(a.diag, a.direction, a.direction ? undefined : 'Nom introuvable') : [];
+}
+
+/** Temps avant le message d'échec : immédiat sans serveur, sinon le temps de la requête (ou du délai d'attente). */
+function dnsWait(a: DnsAnswer): number | undefined {
+  if (a.status === 'no-server') return undefined;
+  return a.status === 'nxdomain' || a.status === 'refused' ? 50 : 2000;
 }

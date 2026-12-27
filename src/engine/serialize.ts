@@ -1,6 +1,6 @@
 // Export / import JSON du réseau, avec vérification de la structure.
 
-import { LAPTOP_PORT, ROUTER_PORTS, SWITCH_PORTS } from './devices';
+import { defaultServices, LAPTOP_PORT, ROUTER_PORTS, SWITCH_PORTS } from './devices';
 import { FW_PORTS } from './fw';
 import { isIpv4 } from './ip';
 import { VLAN_NORMAL_MAX } from './vlan';
@@ -38,17 +38,20 @@ export function importNetwork(text: string): Network | string {
   const net = data as unknown as Network;
   // Fichiers de l'étape 1 : pas encore de base de VLAN sur les switchs.
   for (const d of Object.values(net.devices)) if (d.kind === 'switch') d.vlans ??= {};
+  for (const d of Object.values(net.devices)) if (d.kind === 'server') d.services ??= defaultServices(d.label);
   return net;
 }
+
+const HOST_KINDS = ['laptop', 'pc', 'server'];
 
 function checkDevice(id: string, d: unknown): string | null {
   if (!isObj(d) || d.id !== id || typeof d.label !== 'string') return `Équipement ${id} invalide.`;
   if (typeof d.x !== 'number' || typeof d.y !== 'number' || !Array.isArray(d.ports) || !Array.isArray(d.arp)) return `Équipement ${id} invalide.`;
-  const expected = d.kind === 'router' ? ROUTER_PORTS : d.kind === 'switch' ? SWITCH_PORTS : d.kind === 'laptop' ? [LAPTOP_PORT] : d.kind === 'firewall' ? FW_PORTS : null;
+  const expected = d.kind === 'router' ? ROUTER_PORTS : d.kind === 'switch' ? SWITCH_PORTS : HOST_KINDS.includes(d.kind as string) ? [LAPTOP_PORT] : d.kind === 'firewall' ? FW_PORTS : null;
   if (!expected) return `Type d'équipement inconnu : ${String(d.kind)}.`;
   const names = (d.ports as unknown[]).map((p) => (isObj(p) ? p.name : null));
   if (names.join() !== expected.join()) return `Ports inattendus sur ${d.label}.`;
-  if (d.kind === 'laptop') {
+  if (HOST_KINDS.includes(d.kind as string)) {
     const c = d.ipConfig;
     if (!isObj(c) || (c.mode !== 'static' && c.mode !== 'dhcp')) return `Configuration IP invalide sur ${d.label}.`;
     for (const k of ['ip', 'mask', 'gateway'] as const) {
@@ -57,6 +60,18 @@ function checkDevice(id: string, d: unknown): string | null {
     for (const k of ['dns', 'dhcpServer'] as const) {
       if (c[k] !== undefined && (typeof c[k] !== 'string' || !isIpv4(c[k] as string))) return `Adresse invalide sur ${d.label}.`;
     }
+    if (d.kind === 'server' && d.services !== undefined) {
+      const v = d.services;
+      if (!isObj(v) || !isObj(v.dhcp) || !isObj(v.dns) || !isObj(v.http)) return `Services invalides sur ${d.label}.`;
+      if (!Array.isArray(v.dhcp.pools) || !Array.isArray(v.dns.records) || typeof v.http.title !== 'string' || typeof v.http.body !== 'string') return `Services invalides sur ${d.label}.`;
+      for (const p of v.dhcp.pools as unknown[]) {
+        if (!isObj(p) || typeof p.name !== 'string' || typeof p.start !== 'string' || typeof p.mask !== 'string' || typeof p.gateway !== 'string' || typeof p.dns !== 'string' || typeof p.max !== 'number') return `Pool DHCP invalide sur ${d.label}.`;
+      }
+      for (const r of v.dns.records as unknown[]) {
+        if (!isObj(r) || typeof r.name !== 'string' || typeof r.ip !== 'string' || !isIpv4(r.ip)) return `Enregistrement DNS invalide sur ${d.label}.`;
+      }
+    }
+    if (d.state !== undefined && !isObj(d.state)) return `État invalide sur ${d.label}.`;
   } else {
     if (!isObj(d.running) || typeof d.running.hostname !== 'string' || !isObj(d.running.interfaces)) return `Configuration invalide sur ${d.label}.`;
     if (d.state !== undefined && !isObj(d.state)) return `État invalide sur ${d.label}.`;

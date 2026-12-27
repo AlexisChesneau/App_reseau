@@ -2,8 +2,7 @@
 // Chaque test tourne sur une copie du réseau, pour ne pas toucher à celui de l'élève.
 
 import {
-  BROADCAST, analyze, echo, findByLabel, isSaved, linksOf, portOp, sendFrame, shortIf, type Device, type Network,
-} from '../engine';
+  BROADCAST, analyze, echo, findByLabel, isSaved, linksOf, portOp, sendFrame, shortIf, type Device, type Network, isHost } from '../engine';
 import type { CheckResult, LabCheck } from './types';
 
 export const cloneNet = (net: Network): Network => JSON.parse(JSON.stringify(net)) as Network;
@@ -38,7 +37,7 @@ export function hostnameCheck(id: string, expected: string): LabCheck {
     run: (net) => {
       const d = dev(net, id);
       if (!d) return missing(id);
-      if (d.kind === 'laptop') return { ok: false, detail: `${id} n'est pas un équipement IOS.` };
+      if (isHost(d)) return { ok: false, detail: `${id} n'est pas un équipement IOS.` };
       return d.running.hostname === expected ? { ok: true } : { ok: false, detail: `Hostname actuel : « ${d.running.hostname} ». Commande : hostname ${expected}` };
     },
   };
@@ -65,7 +64,7 @@ export function savedCheck(ids: string[]): LabCheck {
       for (const id of ids) {
         const d = dev(net, id);
         if (!d) return missing(id);
-        if (d.kind === 'laptop') continue;
+        if (isHost(d)) continue;
         if (!isSaved(d)) return { ok: false, detail: `${id} : la running-config diffère de la startup-config. Commande : copy running-config startup-config` };
       }
       return { ok: true };

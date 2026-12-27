@@ -3,6 +3,7 @@
 import { portMac, shortIf } from './devices';
 import { forwardsVlan, ifState, isAdminUp, linkAt, peerOf, portOp, type PortOp, type Topo } from './network';
 import type { Device, Diagnostic, IosDevice, SwitchDevice } from './types';
+import { isHost, hostWord } from './types';
 import { isSubif, isSvi, parentPort, subifsOf, sviName, sviVlan, vlanExists } from './vlan';
 
 export const BROADCAST = 'ffff.ffff.ffff';
@@ -70,7 +71,7 @@ export function sendFrame(topo: Topo, origin: Receiver, frame: Frame, opts: { le
 
   const accept = (d: Device, port: string, tag: Tag) => {
     let iface: string | undefined = port;
-    if (d.kind === 'laptop' && tag !== null) return; // une carte réseau de laptop ignore les trames étiquetées
+    if (isHost(d) && tag !== null) return; // une carte réseau de laptop ignore les trames étiquetées
     if (d.kind === 'router') {
       iface = routerIngress(d, port, tag);
       if (!iface || !isAdminUp(d, iface)) return;
@@ -212,7 +213,7 @@ export function explainL2(topo: Topo, from: Receiver, targetDevice: string, targ
     if (!st.up) {
       const off = [l.a, l.b].find((e) => {
         const ed = net.devices[e.device];
-        return ed && ed.kind !== 'laptop' && ed.running.interfaces[e.port]?.shutdown;
+        return ed && !isHost(ed) && ed.running.interfaces[e.port]?.shutdown;
       });
       const offDev = off ? net.devices[off.device] : undefined;
       if (off && offDev) {
@@ -254,11 +255,11 @@ export function explainL2(topo: Topo, from: Receiver, targetDevice: string, targ
           hint: `L'adresse de gestion doit être sur l'interface du VLAN où se trouve l'émetteur (interface vlan ${vlan}).`,
         };
       }
-    } else if (td.kind === 'laptop') {
+    } else if (isHost(td)) {
       if (tag !== null) {
         return {
           device: fd.label, iface: h.from.port,
-          reason: `${td.label} reçoit des trames étiquetées 802.1Q (VLAN ${tag}) : ${fd.label} ${shortIf(h.from.port)} est en trunk, alors qu'un laptop se branche sur un port en accès.`,
+          reason: `${td.label} reçoit des trames étiquetées 802.1Q (VLAN ${tag}) : ${fd.label} ${shortIf(h.from.port)} est en trunk, alors qu'un ${hostWord(td)} se branche sur un port en accès.`,
           hint: `Sur ${fd.label} : interface ${h.from.port}, switchport mode access, puis switchport access vlan <n>.`,
         };
       }

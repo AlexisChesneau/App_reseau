@@ -14,8 +14,10 @@ import type {
   Network,
   Port,
   RouterDevice,
+  ServerServices,
   SwitchDevice,
 } from './types';
+import { isHost } from './types';
 
 export const ROUTER_PORTS = ['GigabitEthernet0/0', 'GigabitEthernet0/1', 'GigabitEthernet0/2'];
 export const SWITCH_PORTS = [
@@ -35,10 +37,12 @@ export const KIND_LABEL: Record<DeviceKind, string> = {
   router: 'Routeur',
   switch: 'Switch',
   laptop: 'Laptop',
+  pc: 'Poste fixe',
+  server: 'Serveur',
   firewall: 'Pare-feu',
 };
 
-const LABEL_PREFIX: Record<DeviceKind, string> = { router: 'R', switch: 'SW', laptop: 'PC', firewall: 'FW' };
+const LABEL_PREFIX: Record<DeviceKind, string> = { router: 'R', switch: 'SW', laptop: 'PC', pc: 'PC', server: 'SRV', firewall: 'FW' };
 
 export function emptyNetwork(): Network {
   return { format: 'atelier-reseau', version: 1, devices: {}, links: {}, counters: { id: 0, mac: 0 } };
@@ -103,10 +107,20 @@ export function createDevice(
       id, kind, label, x, y, ports: mkPorts([LAPTOP_PORT]), arp: [],
       ipConfig: { mode: 'static', ip: '', mask: '', gateway: '' },
     };
+    if (kind === 'server') l.services = defaultServices(label);
     dev = l;
   }
   net.devices[id] = dev;
   return dev;
+}
+
+/** Services d'usine d'un serveur : le site web est actif (page d'accueil), DHCP et DNS sont éteints et vides. */
+export function defaultServices(label: string): ServerServices {
+  return {
+    dhcp: { on: false, pools: [] },
+    dns: { on: false, records: [] },
+    http: { on: true, title: `Site de ${label}`, body: 'Page d\'accueil du serveur web. Modifiez ce texte dans l\'onglet Services du serveur.' },
+  };
 }
 
 /** Nom court : GigabitEthernet0/0 -> Gi0/0, FastEthernet0/1 -> Fa0/1 */
@@ -123,12 +137,12 @@ export function factoryOf(kind: 'router' | 'switch' | 'firewall'): IosConfig {
 }
 
 export function hostnameOf(d: Device): string {
-  return d.kind === 'laptop' ? d.label : d.running.hostname;
+  return isHost(d) ? d.label : d.running.hostname;
 }
 
 /** Nom lisible pour les diagnostics : "R1" ou "R1 (hostname Router)" */
 export function displayName(d: Device): string {
-  if (d.kind === 'laptop') return d.label;
+  if (isHost(d)) return d.label;
   return d.running.hostname === d.label ? d.label : `${d.label} (hostname ${d.running.hostname})`;
 }
 

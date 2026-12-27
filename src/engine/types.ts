@@ -1,7 +1,9 @@
 // Modèle de données du réseau simulé.
 // Tout est en JSON pur : sauvegarde, export et import sans conversion.
 
-export type DeviceKind = 'router' | 'switch' | 'laptop' | 'firewall';
+export type DeviceKind = 'router' | 'switch' | 'laptop' | 'pc' | 'server' | 'firewall';
+/** Postes avec une seule carte réseau configurée comme sous Windows : laptop, poste fixe, serveur. */
+export type HostKind = 'laptop' | 'pc' | 'server';
 
 export interface IpAddr {
   ip: string;
@@ -273,10 +275,36 @@ export interface LaptopIpConfig {
   dhcpServer?: string;
 }
 
-export interface LaptopDevice extends BaseDevice {
-  kind: 'laptop';
-  ipConfig: LaptopIpConfig;
+/** Serveur : pool DHCP (comme dans l'onglet Services d'un serveur de simulateur). */
+export interface ServerPool {
+  name: string;
+  /** Passerelle et serveur DNS donnés aux clients (vides = non fournis). */
+  gateway: string;
+  dns: string;
+  /** Première adresse distribuée, masque, et nombre maximal de clients. */
+  start: string;
+  mask: string;
+  max: number;
 }
+
+export interface ServerServices {
+  dhcp: { on: boolean; pools: ServerPool[] };
+  dns: { on: boolean; records: { name: string; ip: string }[] };
+  /** Site web : un titre et un texte simple. */
+  http: { on: boolean; title: string; body: string };
+}
+
+/** Laptop, poste fixe ou serveur : une carte réseau. */
+export interface HostDevice extends BaseDevice {
+  kind: HostKind;
+  ipConfig: LaptopIpConfig;
+  /** Serveur uniquement : services DHCP, DNS et Web. */
+  services?: ServerServices;
+  /** Serveur uniquement : baux DHCP accordés. */
+  state?: IosState;
+}
+/** Nom historique : tous les postes partagent le même modèle. */
+export type LaptopDevice = HostDevice;
 
 /** Pare-feu à états : trois interfaces, nameif et security-level, ACL, NAT d'objet, table des connexions. */
 export interface FirewallDevice extends BaseDevice {
@@ -286,7 +314,7 @@ export interface FirewallDevice extends BaseDevice {
   state?: IosState;
 }
 
-export type Device = RouterDevice | SwitchDevice | LaptopDevice | FirewallDevice;
+export type Device = RouterDevice | SwitchDevice | HostDevice | FirewallDevice;
 export type IosDevice = RouterDevice | SwitchDevice;
 /** Équipement qui a une running-config (IOS ou pare-feu). */
 export type ConfigDevice = IosDevice | FirewallDevice;
@@ -321,4 +349,13 @@ export interface Diagnostic {
 
 export function isIos(d: Device): d is IosDevice {
   return d.kind === 'router' || d.kind === 'switch';
+}
+
+export function isHost(d: Device): d is HostDevice {
+  return d.kind === 'laptop' || d.kind === 'pc' || d.kind === 'server';
+}
+
+/** Mot utilisé dans les explications : « un laptop », « un poste fixe », « un serveur ». */
+export function hostWord(d: { kind: DeviceKind }): string {
+  return d.kind === 'server' ? 'serveur' : d.kind === 'pc' ? 'poste fixe' : 'laptop';
 }

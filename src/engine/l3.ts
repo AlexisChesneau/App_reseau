@@ -9,6 +9,7 @@ import { ifState, ipInterfacesRaw, linkAt, type Topo } from './network';
 import { hasNat, natAliasOn, natInbound, natOutbound, natRole, packetFlow } from './nat';
 import { computeOspf } from './ospf';
 import type { Device, Diagnostic, FirewallDevice, IosDevice, RouterDevice, StaticRoute } from './types';
+import { isHost, hostWord } from './types';
 import { isSubif, isSvi, subifsOf } from './vlan';
 
 export interface IpIf {
@@ -165,7 +166,7 @@ function filterAcl(r: RouterDevice, name: string, p: Packet, iface: string, dir:
   return { type: 'icmp', router: r, error: 'unreachable', fromIp, diag, pkt: copy(seen), prohibited: true };
 }
 
-export const INITIAL_TTL = (d: Device) => (d.kind === 'laptop' ? 128 : 255);
+export const INITIAL_TTL = (d: Device) => (isHost(d) ? 128 : 255);
 
 const fmtNet = (ip: string, mask: string) => `${networkOf(ip, mask)}/${maskToPrefix(mask)}`;
 
@@ -212,17 +213,17 @@ export function travel(topo: Topo, originId: string, original: Packet): Travel {
     let egress: IpIf | undefined;
     let nextHop: string;
 
-    if (cur.kind === 'laptop' || cur.kind === 'switch') {
+    if (isHost(cur) || cur.kind === 'switch') {
       if (ingress !== null) {
-        return drop(cur, ingress, `${name} a reçu un paquet pour ${pkt.dst}, mais ${cur.kind === 'laptop' ? 'un laptop' : 'un switch de niveau 2'} ne route pas les paquets.`,
+        return drop(cur, ingress, `${name} a reçu un paquet pour ${pkt.dst}, mais ${isHost(cur) ? `un ${hostWord(cur)}` : 'un switch de niveau 2'} ne route pas les paquets.`,
           'La passerelle par défaut doit être l\'adresse IP du routeur.');
       }
       const all = ipInterfacesRaw(cur);
       egress = upIpInterfaces(topo, cur)[0];
-      if (cur.kind === 'laptop') {
+      if (isHost(cur)) {
         const nic = cur.ports[0]?.name ?? 'Ethernet';
         if (!all.length) return drop(cur, nic, `${name} n'a pas d'adresse IP.`, 'Configurez l\'adresse IP et le masque dans l\'onglet "Carte réseau".', 'general-failure');
-        if (!linkAt(topo, cur.id, nic)) return drop(cur, nic, `Le câble réseau de ${name} est débranché.`, 'Reliez le laptop à un switch ou un routeur.', 'general-failure');
+        if (!linkAt(topo, cur.id, nic)) return drop(cur, nic, `Le câble réseau de ${name} est débranché.`, `Reliez le ${hostWord(cur)} à un switch ou un routeur.`, 'general-failure');
         if (!egress) return drop(cur, nic, `La liaison de ${name} est inactive.`, 'Vérifiez que le port d\'en face est allumé (no shutdown).', 'general-failure');
         const gw = cur.ipConfig.gateway;
         if (sameSubnet(pkt.dst, egress.ip, egress.mask)) nextHop = pkt.dst;
@@ -231,7 +232,7 @@ export function travel(topo: Topo, originId: string, original: Packet): Travel {
             'Renseignez la passerelle par défaut (adresse du routeur sur ce réseau).', 'general-failure');
         } else if (!sameSubnet(gw, egress.ip, egress.mask)) {
           return drop(cur, nic, `La passerelle ${gw} n'est pas dans le réseau de ${name} (${fmtNet(egress.ip, egress.mask)}).`,
-            'Vérifiez l\'adresse IP, le masque et la passerelle du laptop.', 'general-failure');
+            `Vérifiez l'adresse IP, le masque et la passerelle du ${hostWord(cur)}.`, 'general-failure');
         } else nextHop = gw;
       } else {
         // Switch L2 : il n'émet que par ses interfaces VLAN (SVI), sans routage.
@@ -319,10 +320,10 @@ function forward(topo: Topo, cur: Device, egress: IpIf, nextHop: string, _pkt: P
   const name = cur.label;
   const arp = resolveArp(topo, cur, egress, nextHop, onLink);
   if ('diag' in arp) {
-    const local = cur.kind === 'laptop' ? 'host-unreachable' : undefined;
+    const local = isHost(cur) ? 'host-unreachable' : undefined;
     return { type: 'end', result: { type: 'dropped', diag: arp.diag, local } };
   }
-  if (arp.miss && cur.kind !== 'laptop') {
+  if (arp.miss && !isHost(cur)) {
     return {
       type: 'end',
       result: {
@@ -432,7 +433,7 @@ export function findOwners(topo: Topo, ip: string): { device: Device; iface: str
 
 function explainArpFailure(topo: Topo, d: Device, egress: IpIf, target: string, onLinkDecision: boolean): Diagnostic {
   const owners = findOwners(topo, target);
-  const isGateway = d.kind === 'laptop' && d.ipConfig.gateway === target;
+  const isGateway = isHost(d) && d.ipConfig.gateway === target;
   const unnamed = unnamedFirewallIf(topo, target);
   if (!owners.length && unnamed) {
     return {

@@ -3,7 +3,7 @@
 import {
   addLink, createDevice, emptyNetwork, exportNetwork, importNetwork, reloadDevice, removeDevice,
   removeLink, renewLaptop, settle, snapshotStatus, statusLogs,
-  type ConsoleLog, type DhcpResult, type Device, type DeviceKind, type LaptopIpConfig, type Link, type LinkEnd, type Network,
+  type ConsoleLog, type DhcpResult, type HttpResult, type ServerServices, type Device, type DeviceKind, type LaptopIpConfig, type Link, type LinkEnd, type Network, isHost,
 } from '../engine';
 import { labById, type LabState } from '../labs';
 import { idbGet, idbSet } from '../storage/idb';
@@ -29,6 +29,12 @@ interface UndoOp {
 
 const SANDBOX = 'sandbox';
 
+export interface BrowserState {
+  url: string;
+  result?: HttpResult;
+  timer?: ReturnType<typeof setTimeout>;
+}
+
 /** Ce que l'utilisateur avait commencé dans un terminal (non sauvegardé dans le navigateur). */
 export interface TermDraft {
   /** Commande en cours de frappe. */
@@ -52,6 +58,7 @@ export class Store {
   private scroll = new Map<string, OutLine[]>();
   /** Saisie en cours de chaque terminal : gardée quand on change d'onglet ou qu'on revient au schéma. */
   private drafts = new Map<string, TermDraft>();
+  private browsers = new Map<string, BrowserState>();
   /** Affichages progressifs en cours (ping, traceroute), par terminal. */
   private plays = new Map<string, { events: Array<{ delay: number; apply: () => void }>; timer?: ReturnType<typeof setTimeout> }>();
   private listeners = new Set<() => void>();
@@ -132,6 +139,7 @@ export class Store {
     this.terms.clear();
     this.scroll.clear();
     this.drafts.clear();
+    this.browsers.clear();
     this.stopPlays();
     settle(ws.net);
   }
@@ -217,6 +225,7 @@ export class Store {
     this.terms.delete(id);
     this.scroll.delete(id);
     this.drafts.delete(id);
+    this.browsers.delete(id);
     this.stopPlays(id);
   }
 
@@ -260,6 +269,7 @@ export class Store {
       this.terms.delete(id);
       this.scroll.delete(id);
       this.drafts.delete(id);
+    this.browsers.delete(id);
       this.stopPlays(id);
     }, {
       label: 'suppression',
@@ -290,14 +300,29 @@ export class Store {
 
   setLaptopIp(id: string, cfg: LaptopIpConfig) {
     const d = this.net.devices[id];
-    if (d?.kind !== 'laptop') return;
+    if ((!d || !isHost(d))) return;
     this.mutate(() => { d.ipConfig = { ...cfg }; });
+  }
+
+  /** Serveur : modification des services (DHCP, DNS, Web). */
+  updateServices(id: string, fn: (s: ServerServices) => void) {
+    const d = this.net.devices[id];
+    if (d?.kind !== 'server' || !isHost(d) || !d.services) return;
+    const svc = d.services;
+    this.mutate(() => fn(svc));
+  }
+
+  /** Navigateur d'un poste : adresse tapée et dernière page (gardées en changeant d'onglet). */
+  browserState(id: string): BrowserState {
+    let b = this.browsers.get(id);
+    if (!b) this.browsers.set(id, (b = { url: '' }));
+    return b;
   }
 
   /** Carte réseau en DHCP : demande d'adresse immédiate (comme Windows). */
   setLaptopDhcp(id: string): DhcpResult | null {
     const d = this.net.devices[id];
-    if (d?.kind !== 'laptop') return null;
+    if ((!d || !isHost(d))) return null;
     let r: DhcpResult | null = null;
     this.mutate(() => {
       d.ipConfig = { mode: 'dhcp', ip: '', mask: '', gateway: '' };
@@ -309,7 +334,7 @@ export class Store {
   /** Éteindre / rallumer : la running-config non enregistrée est perdue. */
   reboot(id: string) {
     const d = this.net.devices[id];
-    if (!d || d.kind === 'laptop') return;
+    if (!d || isHost(d)) return;
     const had = !!d.startup;
     this.mutate(() => reloadDevice(this.net, id));
     const t = this.terms.get(id);
@@ -329,7 +354,7 @@ export class Store {
       const onOtherLogs = (logs: ConsoleLog[]) => {
         for (const l of logs) this.append(l.device, l.lines.map((text) => ({ text, kind: 'log' as const })), false);
       };
-      t = d.kind === 'laptop'
+      t = isHost(d)
         ? new LaptopTerminal(this.net, id, onOtherLogs)
         : d.kind === 'firewall'
           ? new FirewallTerminal(this.net, id)
