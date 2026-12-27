@@ -45,7 +45,7 @@ export function DeviceScreen({ id, version, onClose }: Props) {
           <button className={`tab${tab === 'nic' ? ' on' : ''}`} onClick={() => setTab('nic')}>Carte réseau</button>
         </div>
       )}
-      {d.kind === 'laptop' && tab === 'nic' ? <NicForm dev={d} /> : <TerminalView deviceId={id} version={version} wrap={wrap} font={font} />}
+      {d.kind === 'laptop' && tab === 'nic' ? <NicForm dev={d} /> : <TerminalView key={id} deviceId={id} version={version} wrap={wrap} font={font} />}
 
       {menu && (
         <Sheet title={d.label} onClose={() => setMenu(false)}>

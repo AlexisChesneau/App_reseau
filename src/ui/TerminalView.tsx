@@ -12,9 +12,12 @@ interface Props {
 }
 
 export function TerminalView({ deviceId, version, wrap, font }: Props) {
-  const [value, setValue] = useState('');
-  const histIdx = useRef<number | null>(null);
-  const draft = useRef('');
+  // La saisie en cours est gardée dans le store : changer d'onglet (Carte réseau)
+  // ou revenir au schéma ne l'efface pas.
+  const st = store.termDraft(deviceId);
+  const [value, setValueState] = useState(st.value);
+  const setValue = (v: string) => { st.value = v; setValueState(v); };
+  const restored = useRef(false);
   const outRef = useRef<HTMLDivElement>(null);
   const inRef = useRef<HTMLInputElement>(null);
   const term = store.terminal(deviceId);
@@ -32,8 +35,20 @@ export function TerminalView({ deviceId, version, wrap, font }: Props) {
 
   useLayoutEffect(() => {
     const el = outRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
+    if (!el) return;
+    if (!restored.current) {
+      // À l'ouverture : on revient là où l'on avait laissé la sortie.
+      restored.current = true;
+      if (st.scrollTop !== null) { el.scrollTop = st.scrollTop; return; }
+    }
+    el.scrollTop = el.scrollHeight;
   }, [version, lines.length]);
+
+  const onScroll = () => {
+    const el = outRef.current;
+    if (!el) return;
+    st.scrollTop = el.scrollHeight - el.scrollTop - el.clientHeight < 8 ? null : el.scrollTop;
+  };
 
   if (!term) return null;
   const busy = store.busy(deviceId);
@@ -43,7 +58,7 @@ export function TerminalView({ deviceId, version, wrap, font }: Props) {
   const submit = () => {
     const v = value;
     setValue('');
-    histIdx.current = null;
+    st.histIdx = null;
     store.runTerminal(deviceId, (t) => t.submit(v));
   };
 
@@ -60,20 +75,20 @@ export function TerminalView({ deviceId, version, wrap, font }: Props) {
   const history = (dir: -1 | 1) => {
     const h = term.history;
     if (!h.length) return;
-    if (histIdx.current === null) {
+    if (st.histIdx === null) {
       if (dir === 1) return;
-      draft.current = value;
-      histIdx.current = h.length - 1;
+      st.typed = value;
+      st.histIdx = h.length - 1;
     } else {
-      histIdx.current += dir;
+      st.histIdx += dir;
     }
-    if (histIdx.current >= h.length) {
-      histIdx.current = null;
-      setValue(draft.current);
+    if (st.histIdx >= h.length) {
+      st.histIdx = null;
+      setValue(st.typed);
       return;
     }
-    histIdx.current = Math.max(0, histIdx.current);
-    setValue(h[histIdx.current] ?? '');
+    st.histIdx = Math.max(0, st.histIdx);
+    setValue(h[st.histIdx] ?? '');
   };
 
   const moveCursor = (dir: -1 | 1) => {
@@ -88,7 +103,7 @@ export function TerminalView({ deviceId, version, wrap, font }: Props) {
     if (k === 'c' && store.skipPlay(deviceId)) return;
     const v = value;
     setValue('');
-    histIdx.current = null;
+    st.histIdx = null;
     store.runTerminal(deviceId, (t) => (k === 'z' ? t.ctrlZ(v) : t.ctrlC(v)));
   };
 
@@ -119,7 +134,7 @@ export function TerminalView({ deviceId, version, wrap, font }: Props) {
 
   return (
     <div className="term" data-busy={busy ? 'oui' : undefined}>
-      <div ref={outRef} className={`term-out${wrap ? ' wrap' : ''}`} style={{ '--term-font': `${font}px` } as React.CSSProperties} onClick={() => { if (!window.getSelection()?.toString()) focus(); }}>
+      <div ref={outRef} onScroll={onScroll} className={`term-out${wrap ? ' wrap' : ''}`} style={{ '--term-font': `${font}px` } as React.CSSProperties} onClick={() => { if (!window.getSelection()?.toString()) focus(); }}>
         {lines.map((l, i) => (
           <div key={i} className={`l ${l.kind}`}>{l.text}</div>
         ))}

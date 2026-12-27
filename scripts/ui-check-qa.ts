@@ -149,6 +149,23 @@ try {
   await tapText('Terminal');
   await term('ipconfig');
   check('L\'adresse tapée avec des virgules est bien appliquée', (await termText()).includes('192.168.10.11'));
+  // Terminal → Carte réseau → Terminal : la commande en cours de frappe, la sortie et le défilement sont gardés.
+  for (let i = 0; i < 4; i++) await term('help');
+  const out = page.locator('.term-out');
+  const room = await out.evaluate((el) => el.scrollHeight - el.clientHeight);
+  await out.evaluate((el) => { el.scrollTop = 0; el.dispatchEvent(new Event('scroll')); });
+  await input().fill('ping 192.168.10');
+  await tapText('Carte réseau');
+  await tapText('Terminal');
+  check('Changer d\'onglet garde la commande en cours de frappe', (await input().inputValue()) === 'ping 192.168.10', await input().inputValue());
+  check('Changer d\'onglet garde la sortie du terminal', (await termText()).includes('192.168.10.11'));
+  const top = await out.evaluate((el) => el.scrollTop);
+  check('Changer d\'onglet garde la position de défilement (remontée tout en haut)', room > 100 && top === 0, `scrollTop=${top}, marge=${room}`);
+  await back();
+  await tapDevice('PC1');
+  await page.waitForSelector('.term');
+  check('Revenir au schéma puis rouvrir le PC garde la commande en cours', (await input().inputValue()) === 'ping 192.168.10', await input().inputValue());
+  await input().fill('');
   await back();
 
   // --- Renommer ---

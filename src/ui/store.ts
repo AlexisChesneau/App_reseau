@@ -28,6 +28,17 @@ interface UndoOp {
 }
 
 const SANDBOX = 'sandbox';
+
+/** Ce que l'utilisateur avait commencé dans un terminal (non sauvegardé dans le navigateur). */
+export interface TermDraft {
+  /** Commande en cours de frappe. */
+  value: string;
+  /** Position dans l'historique (↑ ↓), et texte tapé avant d'y entrer. */
+  histIdx: number | null;
+  typed: string;
+  /** Position de défilement de la sortie ; null = tout en bas. */
+  scrollTop: number | null;
+}
 const MAX_LINES = 600;
 
 export class Store {
@@ -39,6 +50,8 @@ export class Store {
   private undoStack: UndoOp[] = [];
   private terms = new Map<string, Terminal>();
   private scroll = new Map<string, OutLine[]>();
+  /** Saisie en cours de chaque terminal : gardée quand on change d'onglet ou qu'on revient au schéma. */
+  private drafts = new Map<string, TermDraft>();
   /** Affichages progressifs en cours (ping, traceroute), par terminal. */
   private plays = new Map<string, { events: Array<{ delay: number; apply: () => void }>; timer?: ReturnType<typeof setTimeout> }>();
   private listeners = new Set<() => void>();
@@ -118,6 +131,7 @@ export class Store {
     this.undoStack = [];
     this.terms.clear();
     this.scroll.clear();
+    this.drafts.clear();
     this.stopPlays();
     settle(ws.net);
   }
@@ -202,6 +216,7 @@ export class Store {
     removeDevice(this.net, id);
     this.terms.delete(id);
     this.scroll.delete(id);
+    this.drafts.delete(id);
     this.stopPlays(id);
   }
 
@@ -244,6 +259,7 @@ export class Store {
       removed = removeDevice(this.net, id);
       this.terms.delete(id);
       this.scroll.delete(id);
+      this.drafts.delete(id);
       this.stopPlays(id);
     }, {
       label: 'suppression',
@@ -322,6 +338,13 @@ export class Store {
       this.terms.set(id, t);
     }
     return t;
+  }
+
+  /** Saisie en cours du terminal (objet modifiable, propre à l'équipement). */
+  termDraft(id: string): TermDraft {
+    let d = this.drafts.get(id);
+    if (!d) this.drafts.set(id, (d = { value: '', histIdx: null, typed: '', scrollTop: null }));
+    return d;
   }
 
   lines(id: string): OutLine[] {
