@@ -19,6 +19,8 @@ npm run preview    # sert la version finale en local (http://localhost:4173)
 
 ## Installer sur un téléphone
 
+L'appli est publiée automatiquement sur GitHub Pages à chaque envoi sur `main` (fichier `.github/workflows/deploy.yml`) : **https://alexischesneau.github.io/App_reseau/**. Les tests sont lancés avant ; s'ils échouent, le site n'est pas mis à jour.
+
 Une PWA ne s'installe et ne fonctionne hors ligne que si elle est servie en **HTTPS**. Il suffit pour cela d'un hébergement de fichiers statiques gratuit (GitHub Pages, Netlify, etc.) : on y dépose le contenu de `dist/` après `npm run build`. Aucun programme ne tourne côté serveur. Ensuite :
 
 1. Ouvrir l'adresse sur le téléphone.
