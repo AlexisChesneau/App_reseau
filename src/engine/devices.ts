@@ -1,0 +1,158 @@
+// Fabrication des équipements (un seul modèle de chaque) et noms d'interfaces.
+
+import { macFromCounter } from './ip';
+import { isSubif, isSvi, parentPort, sviVlan } from './vlan';
+import { FW_PORTS, fwFactory } from './fw';
+import type {
+  Device,
+  FirewallDevice,
+  DeviceKind,
+  IfConfig,
+  IosConfig,
+  IosDevice,
+  LaptopDevice,
+  Network,
+  Port,
+  RouterDevice,
+  SwitchDevice,
+} from './types';
+
+export const ROUTER_PORTS = ['GigabitEthernet0/0', 'GigabitEthernet0/1', 'GigabitEthernet0/2'];
+export const SWITCH_PORTS = [
+  ...Array.from({ length: 24 }, (_, i) => `FastEthernet0/${i + 1}`),
+  'GigabitEthernet0/1',
+  'GigabitEthernet0/2',
+];
+export const LAPTOP_PORT = 'Ethernet';
+export const SVI_VLAN1 = 'Vlan1';
+
+export const DEFAULT_HOSTNAME: Record<'router' | 'switch', string> = {
+  router: 'Router',
+  switch: 'Switch',
+};
+
+export const KIND_LABEL: Record<DeviceKind, string> = {
+  router: 'Routeur',
+  switch: 'Switch',
+  laptop: 'Laptop',
+  firewall: 'Pare-feu',
+};
+
+const LABEL_PREFIX: Record<DeviceKind, string> = { router: 'R', switch: 'SW', laptop: 'PC', firewall: 'FW' };
+
+export function emptyNetwork(): Network {
+  return { format: 'atelier-reseau', version: 1, devices: {}, links: {}, counters: { id: 0, mac: 0 } };
+}
+
+function nextMac(net: Network): string {
+  net.counters.mac += 1;
+  return macFromCounter(net.counters.mac);
+}
+
+/** Configuration d'usine. Routeur : ports éteints. Switch : ports actifs, Vlan1 éteinte. */
+export function factoryConfig(kind: 'router' | 'switch'): IosConfig {
+  const interfaces: Record<string, IfConfig> = {};
+  if (kind === 'router') {
+    for (const p of ROUTER_PORTS) interfaces[p] = { shutdown: true };
+  } else {
+    for (const p of SWITCH_PORTS) interfaces[p] = { shutdown: false };
+    interfaces[SVI_VLAN1] = { shutdown: true };
+  }
+  return { hostname: DEFAULT_HOSTNAME[kind], interfaces };
+}
+
+export function nextLabel(net: Network, kind: DeviceKind): string {
+  const used = new Set(Object.values(net.devices).map((d) => d.label));
+  let i = 1;
+  while (used.has(`${LABEL_PREFIX[kind]}${i}`)) i++;
+  return `${LABEL_PREFIX[kind]}${i}`;
+}
+
+export function createDevice(
+  net: Network,
+  kind: DeviceKind,
+  x: number,
+  y: number,
+  opts: { id?: string; label?: string } = {},
+): Device {
+  net.counters.id += 1;
+  const id = opts.id ?? `d${net.counters.id}`;
+  const label = opts.label ?? nextLabel(net, kind);
+  const mkPorts = (names: string[]): Port[] => names.map((name) => ({ name, mac: nextMac(net) }));
+  let dev: Device;
+  if (kind === 'router') {
+    const r: RouterDevice = {
+      id, kind, label, x, y, ports: mkPorts(ROUTER_PORTS), arp: [],
+      running: factoryConfig('router'), startup: null,
+    };
+    dev = r;
+  } else if (kind === 'switch') {
+    const s: SwitchDevice = {
+      id, kind, label, x, y, ports: mkPorts(SWITCH_PORTS), arp: [],
+      running: factoryConfig('switch'), startup: null, baseMac: nextMac(net), macTable: [], vlans: {},
+    };
+    dev = s;
+  } else if (kind === 'firewall') {
+    const f: FirewallDevice = {
+      id, kind, label, x, y, ports: mkPorts(FW_PORTS), arp: [],
+      running: fwFactory(), startup: null,
+    };
+    dev = f;
+  } else {
+    const l: LaptopDevice = {
+      id, kind, label, x, y, ports: mkPorts([LAPTOP_PORT]), arp: [],
+      ipConfig: { mode: 'static', ip: '', mask: '', gateway: '' },
+    };
+    dev = l;
+  }
+  net.devices[id] = dev;
+  return dev;
+}
+
+/** Nom court : GigabitEthernet0/0 -> Gi0/0, FastEthernet0/1 -> Fa0/1 */
+export function shortIf(name: string): string {
+  return name
+    .replace(/^GigabitEthernet/, 'Gi')
+    .replace(/^FastEthernet/, 'Fa')
+    .replace(/^Ethernet$/, 'Eth');
+}
+
+/** Configuration d'usine de tout équipement configurable. */
+export function factoryOf(kind: 'router' | 'switch' | 'firewall'): IosConfig {
+  return kind === 'firewall' ? fwFactory() : factoryConfig(kind);
+}
+
+export function hostnameOf(d: Device): string {
+  return d.kind === 'laptop' ? d.label : d.running.hostname;
+}
+
+/** Nom lisible pour les diagnostics : "R1" ou "R1 (hostname Router)" */
+export function displayName(d: Device): string {
+  if (d.kind === 'laptop') return d.label;
+  return d.running.hostname === d.label ? d.label : `${d.label} (hostname ${d.running.hostname})`;
+}
+
+export function ifConfig(d: IosDevice, iface: string): IfConfig | undefined {
+  return d.running.interfaces[iface];
+}
+
+/** MAC d'une interface : celle du port, du port parent (sous-interface) ou du switch (SVI). */
+export function portMac(d: Device, iface: string): string | undefined {
+  if (d.kind === 'switch' && isSvi(iface)) return d.baseMac;
+  return d.ports.find((p) => p.name === parentPort(iface))?.mac;
+}
+
+/**
+ * Interfaces d'un équipement IOS dans l'ordre d'affichage IOS :
+ * chaque port suivi de ses sous-interfaces, puis les interfaces VLAN.
+ */
+export function ifaceOrder(d: IosDevice, interfaces: Record<string, IfConfig> = d.running.interfaces): string[] {
+  const names = Object.keys(interfaces);
+  const out: string[] = [];
+  for (const p of d.ports) {
+    if (interfaces[p.name]) out.push(p.name);
+    out.push(...names.filter((n) => isSubif(n) && parentPort(n) === p.name).sort((a, b) => Number(a.split('.')[1]) - Number(b.split('.')[1])));
+  }
+  out.push(...names.filter(isSvi).sort((a, b) => sviVlan(a) - sviVlan(b)));
+  return out;
+}

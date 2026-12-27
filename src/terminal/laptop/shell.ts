@@ -1,0 +1,398 @@
+// Invite de commandes du laptop (style Windows, en français).
+
+import {
+  analyze, hashSecret, ifState, isApipa, isIpv4, macWindows, ping, releaseLaptop, renewLaptop, settle, sshAuth, sshConnect, traceroute,
+  type ConsoleLog, type IosDevice, type LaptopDevice, type Network,
+} from '../../engine';
+import { diagBlock, diagLines } from '../diag';
+import { IosTerminal } from '../ios/ios';
+import { trimTrace } from '../trace';
+import { err, note, out, type OutLine, type Terminal } from '../types';
+
+const COMMANDS: [string, string][] = [
+  ['arp', 'arp -a : affiche la table ARP'],
+  ['cls', 'Efface l\'écran'],
+  ['help', 'Liste des commandes'],
+  ['ipconfig', 'ipconfig [/all] : configuration IP'],
+  ['ipconfig', 'ipconfig /renew | /release : DHCP'],
+  ['ping', 'ping [-n nombre] adresse : teste la connexion'],
+  ['ssh', 'ssh -l utilisateur adresse : administration à distance'],
+  ['tracert', 'tracert adresse : affiche le chemin'],
+];
+
+/** Nom d'utilisateur Windows utilisé par ssh quand on n'en donne pas. */
+const WIN_USER = 'utilisateur';
+
+/** Commandes Windows réelles que le simulateur ne gère pas (on le dit franchement). */
+const KNOWN_UNSUPPORTED: Record<string, string> = {
+  netsh: 'Configurez l\'adresse IP dans l\'onglet « Carte réseau ».',
+  nslookup: 'Pas de DNS dans ce simulateur.',
+  route: '',
+  netstat: '',
+  telnet: 'Utilisez ssh.',
+  ftp: '',
+  hostname: '',
+  getmac: 'Utilisez ipconfig /all.',
+  pathping: 'Utilisez tracert.',
+  nbtstat: '',
+};
+
+interface SshPending {
+  dev: IosDevice;
+  user: string;
+  host: string;
+  from: string;
+  tries: number;
+}
+
+export class LaptopTerminal implements Terminal {
+  private hist: string[] = [];
+  /** Effacement d'écran demandé (cls). */
+  onClear?: () => void;
+  /** Session SSH ouverte : les commandes partent vers l'équipement distant. */
+  private remote?: { term: IosTerminal; host: string };
+  private sshLogin?: SshPending;
+  /** Question « Are you sure you want to continue connecting » en attente. */
+  private hostKey?: { host: string; then: () => OutLine[] };
+  /** Empreintes déjà acceptées (fichier known_hosts). */
+  private known = new Map<string, string>();
+
+  constructor(private net: Network, private deviceId: string, private onOtherLogs?: (logs: ConsoleLog[]) => void) {}
+
+  get history(): string[] {
+    return this.remote?.term.history ?? this.hist;
+  }
+
+  secret(): boolean {
+    if (this.remote) return this.remote.term.secret();
+    return !!this.sshLogin;
+  }
+
+  private get dev(): LaptopDevice {
+    const d = this.net.devices[this.deviceId];
+    if (!d || d.kind !== 'laptop') throw new Error('Laptop introuvable');
+    return d;
+  }
+
+  prompt(): string {
+    if (this.remote) return this.remote.term.prompt();
+    if (this.sshLogin) return `${this.sshLogin.user}@${this.sshLogin.host}'s password: `;
+    if (this.hostKey) return 'Are you sure you want to continue connecting (yes/no/[fingerprint])? ';
+    return 'C:\\>';
+  }
+
+  submit(raw: string): OutLine[] {
+    if (this.remote) {
+      const r = this.remote;
+      const lines = r.term.submit(raw);
+      if (r.term.closed) {
+        this.remote = undefined;
+        lines.push(out(`Connection to ${r.host} closed.`), out(''));
+      }
+      return lines;
+    }
+    if (this.sshLogin) return this.password(raw);
+    if (this.hostKey) {
+      const hk = this.hostKey;
+      this.hostKey = undefined;
+      const echo: OutLine = { text: this.prompt() + raw, kind: 'echo' };
+      const a = raw.trim().toLowerCase();
+      if (a === 'yes') return [{ ...echo, text: 'Are you sure you want to continue connecting (yes/no/[fingerprint])? ' + raw }, out(`Warning: Permanently added '${hk.host}' (RSA) to the list of known hosts.`), ...hk.then()];
+      return [{ ...echo, text: 'Are you sure you want to continue connecting (yes/no/[fingerprint])? ' + raw }, out('Host key verification failed.'), out('')];
+    }
+    const echo: OutLine = { text: this.prompt() + raw, kind: 'echo' };
+    const line = raw.trim();
+    if (!line) return [echo];
+    this.hist.push(line);
+    if (this.hist.length > 100) this.hist.shift();
+    const [cmd = '', ...args] = line.split(/\s+/);
+    const c = cmd.toLowerCase().replace(/\.exe$/, '');
+    let res: OutLine[];
+    switch (c) {
+      case 'ipconfig': res = this.ipconfig(args); break;
+      case 'ping': res = this.ping(args); break;
+      case 'tracert': res = this.tracert(args); break;
+      case 'arp': res = this.arp(args); break;
+      case 'ssh': return [echo, ...this.ssh(args)];
+      case 'help':
+      case '?': res = this.helpList(); break;
+      case 'cls': this.onClear?.(); return [];
+      case 'exit': res = [note('Fermez le terminal avec le bouton ← en haut.')]; break;
+      default:
+        if (c in KNOWN_UNSUPPORTED) {
+          const extra = KNOWN_UNSUPPORTED[c];
+          res = [err(`La commande « ${cmd} » existe sous Windows mais n'est pas gérée par le simulateur.${extra ? ' ' + extra : ''}`)];
+        } else {
+          res = [out(`'${cmd}' n'est pas reconnu en tant que commande interne`), out('ou externe, un programme exécutable ou un fichier de commandes.')];
+        }
+    }
+    return [echo, ...res, out('')];
+  }
+
+  private helpList(): OutLine[] {
+    return [out('Commandes disponibles :'), ...COMMANDS.map(([n, h]) => out(`  ${n.padEnd(10)}${h}`))];
+  }
+
+  private ipconfig(args: string[]): OutLine[] {
+    const opts = args.map((a) => a.toLowerCase());
+    const other = opts.find((a) => !['/all', '/renew', '/release'].includes(a));
+    if (other) return [err(`Option « ${other} » non gérée par le simulateur. Options gérées : /all, /renew, /release.`)];
+    const d = this.dev;
+    if (opts.includes('/renew') || opts.includes('/release')) {
+      if (d.ipConfig.mode !== 'dhcp') {
+        return [
+          out(''), out('L\'opération a échoué car aucune carte n\'est dans l\'état autorisé pour cette opération.'),
+          note('DHCP n\'est pas activé sur cette carte : elle est en IP fixe. Choisissez « DHCP » dans l\'onglet Carte réseau.'),
+        ];
+      }
+      settle(this.net);
+      if (ifState(analyze(this.net), d, d.ports[0]!.name) !== 'up') {
+        return [out(''), out('Aucune opération ne peut être effectuée sur Ethernet tant que son média est déconnecté.')];
+      }
+      if (opts.includes('/release')) {
+        releaseLaptop(this.net, this.deviceId);
+        return this.ipconfigText(false);
+      }
+      const r = renewLaptop(this.net, this.deviceId);
+      const lines: OutLine[] = [];
+      if (!r.lease) {
+        lines.push(out(''), out('Une erreur s\'est produite lors du renouvellement de l\'interface Ethernet : impossible de contacter votre serveur DHCP. Le délai d\'attente de la demande est dépassé.'));
+      }
+      lines.push(...this.ipconfigText(false));
+      lines.push(...r.notes.map(note));
+      if (r.diag) lines.push(...diagBlock(r.diag, undefined, 'Pas de réponse DHCP'));
+      return lines;
+    }
+    return this.ipconfigText(opts.includes('/all'));
+  }
+
+  private ipconfigText(all: boolean): OutLine[] {
+    settle(this.net);
+    const d = this.dev;
+    const up = ifState(analyze(this.net), d, d.ports[0]!.name) === 'up';
+    const c = d.ipConfig;
+    const dhcp = c.mode === 'dhcp';
+    const lines = ['', 'Configuration IP', ''];
+    if (all) lines.push(`   Nom de l'hôte . . . . . . . . . . : ${d.label}`, '');
+    lines.push('Carte Ethernet Ethernet :', '');
+    if (!up) {
+      lines.push('   Statut du média. . . . . . . . . . . . : Média déconnecté');
+    } else {
+      if (all) {
+        lines.push(`   Adresse physique . . . . . . . . . . . : ${macWindows(d.ports[0]!.mac).toUpperCase()}`);
+        lines.push(`   DHCP activé. . . . . . . . . . . . . . : ${dhcp ? 'Oui' : 'Non'}`);
+      }
+      if (dhcp && isApipa(c.ip)) lines.push(`   Adresse IPv4 d'autoconfiguration . . . : ${c.ip}(préféré)`);
+      else if (c.ip || !dhcp) lines.push(`   Adresse IPv4. . . . . . . . . . . . . .: ${c.ip || '(aucune)'}`);
+      if (c.ip || !dhcp) lines.push(`   Masque de sous-réseau. . . . . . . . . : ${c.mask || '(aucun)'}`);
+      lines.push(`   Passerelle par défaut. . . . . . . . . : ${c.gateway}`);
+      if (all && dhcp && c.dhcpServer) lines.push(`   Serveur DHCP . . . . . . . . . . . . . : ${c.dhcpServer}`);
+      if (all && c.dns) lines.push(`   Serveurs DNS. . . . . . . . . . . . .  : ${c.dns}`);
+    }
+    const res = lines.map(out);
+    if (up && dhcp && isApipa(c.ip)) res.push(note('Adresse 169.254.x.x (APIPA) : aucun serveur DHCP n\'a répondu. Tapez ipconfig /renew après avoir corrigé le réseau.'));
+    return res;
+  }
+
+  // --- SSH ---------------------------------------------------------------------
+  private ssh(args: string[]): OutLine[] {
+    let user: string | undefined;
+    let target: string | undefined;
+    for (let i = 0; i < args.length; i++) {
+      const a = args[i]!;
+      if (a === '-l') user = args[++i];
+      else if (a === '-p') {
+        const p = args[++i];
+        if (p !== '22') return [err(`Port ${p ?? '?'} : le simulateur ne gère SSH que sur le port 22.`), out('')];
+      } else if (a.startsWith('-')) return [err(`Option « ${a} » non gérée par le simulateur. Forme gérée : ssh -l utilisateur adresse (ou ssh utilisateur@adresse).`), out('')];
+      else if (!target) target = a;
+      else return [err('Les commandes à distance (ssh … commande) ne sont pas gérées : connectez-vous, puis tapez les commandes.'), out('')];
+    }
+    if (!target || (user !== undefined && !user)) return [out('usage: ssh [-l login_name] [-p port] destination'), out('')];
+    const at = target.lastIndexOf('@');
+    if (at >= 0) {
+      user = target.slice(0, at);
+      target = target.slice(at + 1);
+    }
+    user ??= WIN_USER;
+    if (!isIpv4(target)) return [out(`ssh: Could not resolve hostname ${target.toLowerCase()}: Hôte inconnu.`), note('Pas de DNS dans le simulateur : utilisez l\'adresse IP.'), out('')];
+    const host = target;
+    const c = sshConnect(this.net, this.deviceId, host);
+    const fail = (msg: string) => [out(msg), ...(c.diag ? diagBlock(c.diag, c.direction, c.direction ? undefined : 'Connexion SSH refusée') : []), out('')];
+    switch (c.status) {
+      case 'timeout': return fail(`ssh: connect to host ${host} port 22: Connection timed out`);
+      case 'refused': return fail(`ssh: connect to host ${host} port 22: Connection refused`);
+      case 'general-failure': return fail(`ssh: connect to host ${host} port 22: Network is unreachable`);
+      case 'closed': return fail(`Connection closed by ${host} port 22`);
+      case 'ok': break;
+    }
+    const dev = c.device!;
+    const login = () => {
+      this.sshLogin = { dev, user: user!, host, from: c.seenFrom ?? '', tries: 0 };
+      return [] as OutLine[];
+    };
+    const fp = 'SHA256:' + hashSecret(`${dev.id}|${dev.running.rsaBits}|${dev.running.hostname}`, 'kh').slice(7);
+    if (this.known.get(host) === fp) return login();
+    const changed = this.known.has(host);
+    this.known.set(host, fp);
+    if (changed) {
+      return [out('@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@'), out('@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @'), out('@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@'),
+        note('Les clés RSA de l\'équipement ont été régénérées (ou ce n\'est plus le même équipement) : le simulateur accepte la nouvelle clé.'), ...login()];
+    }
+    this.hostKey = { host, then: login };
+    return [out(`The authenticity of host '${host} (${host})' can't be established.`), out(`RSA key fingerprint is ${fp}.`)];
+  }
+
+  private password(raw: string): OutLine[] {
+    const p = this.sshLogin!;
+    const echo: OutLine = { text: this.prompt(), kind: 'echo' };
+    const auth = sshAuth(p.dev, p.user, raw);
+    if (auth.ok) {
+      this.sshLogin = undefined;
+      const term = new IosTerminal({ net: this.net, deviceId: p.dev.id, onOtherLogs: this.onOtherLogs, vty: { user: p.user, from: p.from, privilege: auth.privilege } });
+      this.remote = { term, host: p.host };
+      return [echo, out('')];
+    }
+    p.tries++;
+    const why = auth.why && p.tries === 1 ? [note(`Connexion refusée par ${p.dev.label} : ${auth.why}`)] : [];
+    if (p.tries < 3) return [echo, out('Permission denied, please try again.'), ...why];
+    this.sshLogin = undefined;
+    return [echo, out(`${p.user}@${p.host}: Permission denied (password,keyboard-interactive).`), ...why, out('')];
+  }
+
+  private ping(args: string[]): OutLine[] {
+    let count = 4;
+    let target: string | undefined;
+    for (let i = 0; i < args.length; i++) {
+      const a = args[i]!;
+      if (a.toLowerCase() === '-n') {
+        const n = Number(args[++i]);
+        if (!Number.isInteger(n) || n < 1 || n > 20) return [err('Valeur incorrecte pour l\'option -n (1 à 20 dans le simulateur).')];
+        count = n;
+      } else if (a.startsWith('-') || a.startsWith('/')) {
+        return [err(`Option « ${a} » non gérée par le simulateur. Option gérée : -n.`)];
+      } else target = a;
+    }
+    if (!target) return [out('Utilisation : ping [-n nombre] adresse')];
+    if (!isIpv4(target)) {
+      return [out(`La requête Ping n'a pas pu trouver l'hôte ${target}. Vérifiez le nom et essayez à nouveau.`)];
+    }
+    const r = ping(this.net, this.deviceId, target, count);
+    const lines: OutLine[] = [out(''), out(`Envoi d'une requête 'Ping'  ${target} avec 32 octets de données :`)];
+    let received = 0;
+    const times: number[] = [];
+    for (const x of r.results) {
+      switch (x.status) {
+        case 'ok':
+          received++;
+          times.push(x.hops);
+          lines.push(out(`Réponse de ${target} : octets=32 temps${x.hops === 0 ? '<1ms' : `=${x.hops} ms`} TTL=${x.ttl}`));
+          break;
+        case 'unreachable':
+          received++;
+          lines.push(out(`Réponse de ${x.from} : Impossible de joindre le réseau de destination.`));
+          break;
+        case 'ttl-exceeded':
+          received++;
+          lines.push(out(`Réponse de ${x.from} : TTL expiré lors du transit.`));
+          break;
+        case 'local-unreachable':
+          received++;
+          lines.push(out(`Réponse de ${x.from ?? this.dev.ipConfig.ip} : Impossible de joindre l'hôte de destination.`));
+          break;
+        case 'general-failure':
+          lines.push(out('Échec de la transmission. Défaillance générale.'));
+          break;
+        default:
+          lines.push(out('Délai d\'attente de la demande dépassé.'));
+      }
+    }
+    const lost = count - received;
+    lines.push(out(''), out(`Statistiques Ping pour ${target}:`));
+    lines.push(out(`    Paquets : envoyés = ${count}, reçus = ${received}, perdus = ${lost} (perte ${Math.round((lost / count) * 100)}%),`));
+    if (times.length) {
+      const avg = Math.round(times.reduce((s, v) => s + v, 0) / times.length);
+      lines.push(out('Durée approximative des boucles en millisecondes :'));
+      lines.push(out(`    Minimum = ${Math.min(...times)}ms, Maximum = ${Math.max(...times)}ms, Moyenne = ${avg}ms`));
+    }
+    if (received > r.success) lines.push(note('Info : Windows compte les messages d\'erreur comme « reçus » : seules les lignes « octets=32 » sont de vraies réponses.'));
+    lines.push(...diagLines(r.results));
+    return lines;
+  }
+
+  private tracert(args: string[]): OutLine[] {
+    const target = args.find((a) => !a.startsWith('-'));
+    const opt = args.find((a) => a.startsWith('-'));
+    if (opt) return [err(`Option « ${opt} » non gérée par le simulateur.`)];
+    if (!target) return [out('Utilisation : tracert adresse')];
+    if (!isIpv4(target)) return [out(`Impossible de résoudre le nom système cible ${target}.`)];
+    const { hops, cut } = trimTrace(traceroute(this.net, this.deviceId, target));
+    const lines: OutLine[] = [out(''), out(`Détermination de l'itinéraire vers ${target} avec un maximum de 30 sauts.`), out('')];
+    const cell = (p: { status: string; hops: number }) =>
+      p.status === 'ok' || p.status === 'ttl-exceeded' || p.status === 'unreachable'
+        ? (p.hops === 0 ? '<1 ms' : `${p.hops} ms`).padStart(6) + '  '
+        : '     *  ';
+    for (const h of hops) {
+      const gf = h.probes.find((p) => p.status === 'general-failure' || p.status === 'local-unreachable');
+      if (gf) {
+        lines.push(out(gf.status === 'general-failure' ? 'Échec de la transmission. Défaillance générale.' : `  ${String(h.ttl).padStart(2)}  ${gf.from ?? this.dev.ipConfig.ip}  rapports : Impossible de joindre l'hôte de destination.`));
+        break;
+      }
+      const from = h.probes.find((p) => p.from)?.from;
+      const unreach = h.probes.some((p) => p.status === 'unreachable');
+      const tail = from ? (unreach ? `${from} rapports : Impossible de joindre le réseau de destination.` : from) : 'Délai d\'attente de la demande dépassé.';
+      lines.push(out(`  ${String(h.ttl).padStart(2)}  ${h.probes.map(cell).join('')}${tail}`));
+    }
+    if (cut) lines.push(note(`Arrêt après ${hops.length} sauts : les sauts suivants (jusqu'à 30) ne répondraient pas non plus.`));
+    lines.push(out(''), out('Itinéraire déterminé.'));
+    const last = hops[hops.length - 1];
+    if (last && !last.probes.some((p) => p.status === 'ok')) lines.push(...diagLines(last.probes));
+    return lines;
+  }
+
+  private arp(args: string[]): OutLine[] {
+    const a = args[0]?.toLowerCase();
+    if (a !== '-a' && a !== '-g') {
+      if (a === '-d' || a === '-s') return [err(`Option « ${args[0]} » non gérée par le simulateur. Option gérée : arp -a.`)];
+      return [out('Utilisation : arp -a')];
+    }
+    settle(this.net);
+    const d = this.dev;
+    if (!d.arp.length) return [out('Aucune entrée ARP trouvée.')];
+    return [
+      out(''),
+      out(`Interface : ${d.ipConfig.ip || '0.0.0.0'} --- 0x3`),
+      out('  Adresse Internet      Adresse physique      Type'),
+      ...d.arp.map((e) => out(`  ${e.ip.padEnd(22)}${macWindows(e.mac).padEnd(22)}dynamique`)),
+    ];
+  }
+
+  help(line: string): { lines: OutLine[]; keep: string } {
+    if (this.remote) return this.remote.term.help(line);
+    if (this.sshLogin || this.hostKey) return { lines: [], keep: line };
+    return { lines: [{ text: this.prompt() + line + '?', kind: 'echo' }, ...this.helpList()], keep: line };
+  }
+
+  complete(line: string): string {
+    if (this.remote) return this.remote.term.complete(line);
+    if (line.includes(' ') || this.sshLogin || this.hostKey) return line;
+    const m = [...new Set(COMMANDS.map(([n]) => n))].filter((n) => n.startsWith(line.toLowerCase()));
+    return m.length === 1 ? m[0] + ' ' : line;
+  }
+
+  ctrlZ(line: string): OutLine[] {
+    if (this.remote) return this.remote.term.ctrlZ(line);
+    return [{ text: this.prompt() + line + '^Z', kind: 'echo' }];
+  }
+
+  ctrlC(line: string): OutLine[] {
+    if (this.remote) return this.remote.term.ctrlC(line);
+    if (this.sshLogin || this.hostKey) {
+      const echo: OutLine = { text: this.prompt() + '^C', kind: 'echo' };
+      this.sshLogin = undefined;
+      this.hostKey = undefined;
+      return [echo, out('')];
+    }
+    return [{ text: this.prompt() + line + '^C', kind: 'echo' }];
+  }
+}
