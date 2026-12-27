@@ -1,9 +1,10 @@
 // Opérations sur la topologie : liaisons, état des interfaces, VLAN, boucles de switchs.
 
-import { displayName, ifaceOrder, portMac, shortIf } from './devices';
+import { displayName, hostNic, ifaceOrder, portMac, shortIf } from './devices';
 import { computeOspf } from './ospf';
 import type { Device, IfConfig, IosDevice, Link, LinkEnd, Network, SwitchDevice } from './types';
-import { isHost } from './types';
+import { isHost, RADIO_PREFIX, WIFI_IF } from './types';
+import { wifiStatus } from './wifi';
 import { isIos } from './types';
 import { allowedSet, isSubif, isSvi, parentPort, sviVlan, vlanExists, vlanIds } from './vlan';
 
@@ -46,6 +47,8 @@ export interface Topo {
   portLinks: Map<string, Link>;
   links: Map<string, LinkState>;
   ports: Map<string, PortOp>;
+  /** Point d'accès → ses ports radio virtuels (un par laptop associé). */
+  radios: Map<string, string[]>;
 }
 
 const key = (device: string, port: string) => `${device}|${port}`;
@@ -56,7 +59,9 @@ export function linkOrder(id: string): number {
 }
 
 export function isAdminUp(d: Device, port: string): boolean {
-  if (isHost(d)) return true;
+  // Poste : seule la carte active (Ethernet, ou Wi-Fi pour un laptop qui l'utilise) fonctionne.
+  if (isHost(d)) return hostNic(d).name === port;
+  if (d.kind === 'ap') return true;
   const c = d.running.interfaces[port];
   return c ? !c.shutdown : false;
 }
@@ -123,6 +128,21 @@ export function analyze(net: Network): Topo {
   const switches = Object.values(net.devices).filter((d): d is SwitchDevice => d.kind === 'switch');
   for (const sw of switches) for (const p of sw.ports) ports.set(key(sw.id, p.name), computePortOp(net, portLinks, sw, p.name));
 
+  // Wi-Fi : un laptop associé est relié à son point d'accès par un lien virtuel, toujours actif.
+  const radios = new Map<string, string[]>();
+  const wifiLinks: Link[] = [];
+  for (const d of Object.values(net.devices)) {
+    if (d.kind !== 'laptop' || !d.wifi?.on) continue;
+    const s = wifiStatus(net, d);
+    if (s.state !== 'ok') continue;
+    const port = RADIO_PREFIX + d.id;
+    const l: Link = { id: `wifi:${d.id}`, a: { device: d.id, port: WIFI_IF }, b: { device: s.ap.id, port } };
+    portLinks.set(key(d.id, WIFI_IF), l);
+    portLinks.set(key(s.ap.id, port), l);
+    wifiLinks.push(l);
+    radios.set(s.ap.id, [...(radios.get(s.ap.id) ?? []), port]);
+  }
+
   // État physique : les deux extrémités doivent être actives.
   for (const l of sorted) {
     const da = net.devices[l.a.device];
@@ -131,7 +151,10 @@ export function analyze(net: Network): Topo {
     const upA = isAdminUp(da, l.a.port);
     const upB = isAdminUp(db, l.b.port);
     let reason: string | undefined;
-    if (!upA || !upB) {
+    const wifiSide = !upA && isHost(da) ? da : !upB && isHost(db) ? db : undefined;
+    if (wifiSide) {
+      reason = `${wifiSide.label} utilise le Wi-Fi : sa carte Ethernet est désactivée. Onglet Carte réseau, choisissez « Câble » pour utiliser ce câble.`;
+    } else if (!upA || !upB) {
       const off = [!upA ? `${da.label} ${shortIf(l.a.port)}` : null, !upB ? `${db.label} ${shortIf(l.b.port)}` : null]
         .filter(Boolean)
         .join(' et ');
@@ -139,6 +162,8 @@ export function analyze(net: Network): Topo {
     }
     links.set(l.id, { up: upA && upB, blocked: false, reason });
   }
+
+  for (const l of wifiLinks) links.set(l.id, { up: true, blocked: false });
 
   // Liens actifs entre switchs : VLAN qui passent, VLAN natif différent.
   const universe = [...new Set(switches.flatMap(vlanIds))].sort((a, b) => a - b);
@@ -208,7 +233,20 @@ export function analyze(net: Network): Topo {
       st.warning = st.warning ? `${st.warning} ${txt}` : txt;
     }
   }
-  return { net, portLinks, links, ports };
+  return { net, portLinks, links, ports, radios };
+}
+
+/** Liens Wi-Fi actifs (laptop ↔ point d'accès), pour le schéma. */
+export function wifiLinksOf(topo: Topo): Link[] {
+  const res: Link[] = [];
+  for (const [ap, ports] of topo.radios) for (const p of ports) { const l = topo.portLinks.get(key(ap, p)); if (l) res.push(l); }
+  return res;
+}
+
+/** Ports par lesquels un pont (switch ou point d'accès) peut faire suivre une trame. */
+export function bridgePorts(topo: Topo, d: Device): string[] {
+  const own = d.ports.map((p) => p.name);
+  return d.kind === 'ap' ? [...own, ...(topo.radios.get(d.id) ?? [])] : own;
 }
 
 /** Fonctionnement réel d'un port de switch. */
@@ -424,10 +462,11 @@ export function settle(net: Network): void {
 export function ipInterfacesRaw(d: Device): { iface: string; ip: string; mask: string; mac: string }[] {
   if (isHost(d)) {
     const c = d.ipConfig;
-    const mac = d.ports[0]?.mac ?? '';
-    return c.ip && c.mask ? [{ iface: d.ports[0]?.name ?? 'Ethernet', ip: c.ip, mask: c.mask, mac }] : [];
+    const nic = hostNic(d);
+    return c.ip && c.mask ? [{ iface: nic.name, ip: c.ip, mask: c.mask, mac: nic.mac }] : [];
   }
   const res: { iface: string; ip: string; mask: string; mac: string }[] = [];
+  if (d.kind === 'ap') return res;
   for (const [iface, cfg] of Object.entries(d.running.interfaces)) {
     // Pare-feu : une interface sans nameif ne fait passer aucun trafic.
     if (!cfg.ip || (d.kind === 'firewall' && !cfg.nameif)) continue;

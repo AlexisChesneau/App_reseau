@@ -283,3 +283,18 @@ pre.code { background: var(--bg); border: 1px solid var(--border); border-radius
 .page.error { background: var(--surface-2); color: var(--text); }
 .page.error h2 { font-size: 18px; color: #ffc2c2; }
 .page .diag { margin-top: 12px; padding: 10px 12px; border-left: 3px solid var(--amber); background: #2a2010; color: #ffe0a6; font-size: 14px; display: flex; flex-direction: column; gap: 4px; }
+
+/* Wi-Fi */
+.wifi-link { stroke: #f7a1d0; stroke-width: 3; stroke-dasharray: 1 8; stroke-linecap: round; pointer-events: none; }
+.key-row { display: flex; gap: 8px; align-items: stretch; }
+.key-row .input { flex: 1; min-width: 0; }
+.key-row .btn { flex: none; min-width: 96px; }
+.nets { display: flex; flex-direction: column; gap: 8px; margin: 6px 0 12px; }
+.net { display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 8px 14px; border-radius: 12px; border: 1px solid var(--border); background: var(--surface-2); text-align: left; }
+.net span { flex: 1; min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
+.net small { display: block; font-weight: 500; font-size: 12px; color: var(--muted); }
+.net.on { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.field .label, .svc-box > .label { display: block; font-size: 14px; color: var(--muted); margin: 0 0 6px; }
+.svc-box h4 { display: flex; align-items: center; gap: 8px; }
+.field .radio label { color: var(--text); }
+.nic-title { margin: 4px 0 10px; font-size: 15px; color: var(--muted); font-weight: 600; }

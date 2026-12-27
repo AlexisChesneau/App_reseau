@@ -1,9 +1,10 @@
 // Couche 2 : envoi de trames Ethernet, VLAN 802.1Q, commutation et apprentissage des MAC.
 
 import { portMac, shortIf } from './devices';
-import { forwardsVlan, ifState, isAdminUp, linkAt, peerOf, portOp, type PortOp, type Topo } from './network';
-import type { Device, Diagnostic, IosDevice, SwitchDevice } from './types';
-import { isHost, hostWord } from './types';
+import { bridgePorts, forwardsVlan, ifState, isAdminUp, linkAt, peerOf, portOp, type PortOp, type Topo } from './network';
+import type { ApDevice, Device, Diagnostic, IosDevice, SwitchDevice } from './types';
+import { hasConfig, isHost, hostWord, isRadio } from './types';
+import { apIngressDiag, apTag } from './wifi';
 import { isSubif, isSvi, parentPort, subifsOf, sviName, sviVlan, vlanExists } from './vlan';
 
 export const BROADCAST = 'ffff.ffff.ffff';
@@ -90,7 +91,20 @@ export function sendFrame(topo: Topo, origin: Receiver, frame: Frame, opts: { le
       const c = classify(pd, portOp(topo, pd, peer.port), tag);
       if ('error' in c || !forwardsVlan(topo, pd, peer.port, c.vlan)) return;
       switchIn(pd, peer.port, c.vlan);
-    } else accept(pd, peer.port, tag);
+    } else if (pd.kind === 'ap') apIn(pd, peer.port, tag);
+    else accept(pd, peer.port, tag);
+  };
+
+  // Point d'accès : pont entre ses clients Wi-Fi (sans étiquette) et son câble (VLAN 1 sans étiquette, sinon 802.1Q).
+  const apIn = (ap: ApDevice, ingress: string, tag: Tag) => {
+    const wire = apTag(ap);
+    if (isRadio(ingress) ? tag !== null : tag !== wire) return;
+    if (visited.has(ap.id)) return;
+    visited.add(ap.id);
+    for (const p of bridgePorts(topo, ap)) {
+      if (p === ingress) continue;
+      sendOut(ap, p, isRadio(p) ? null : wire);
+    }
   };
 
   const switchIn = (sw: SwitchDevice, ingress: string | null, v: number) => {
@@ -171,9 +185,9 @@ function pathSearch(topo: Topo, from: Receiver, targetDevice: string, targetIfac
     const d = net.devices[n.device];
     if (!d) continue;
     if (d.id === targetDevice && (n.port === targetPort || (d.kind === 'switch' && isSvi(targetIface)))) return { hops: n.hops };
-    if (d.kind !== 'switch' || seen.has(d.id)) continue;
+    if ((d.kind !== 'switch' && d.kind !== 'ap') || seen.has(d.id)) continue;
     seen.add(d.id);
-    for (const p of d.ports) if (p.name !== n.port) push(d, p.name, n.hops);
+    for (const p of bridgePorts(topo, d)) if (p !== n.port) push(d, p, n.hops);
   }
   return null;
 }
@@ -199,9 +213,14 @@ export function explainL2(topo: Topo, from: Receiver, targetDevice: string, targ
   for (const h of path.hops) {
     const fd = net.devices[h.from.device];
     const td = net.devices[h.to.device];
-    const l = net.links[h.link];
+    const l = net.links[h.link] ?? linkAt(topo, h.from.device, h.from.port);
     const st = topo.links.get(h.link);
     if (!fd || !td || !l || !st) return null;
+    // Sortie d'un point d'accès : sans étiquette vers la radio, étiquette du VLAN du SSID sur le câble.
+    if (fd.kind === 'ap') {
+      tag = isRadio(h.from.port) ? null : apTag(fd);
+      vlan = null;
+    }
     // Sortie d'un switch : le port transporte-t-il le VLAN ?
     if (fd.kind === 'switch' && vlan !== null) {
       const op = portOp(topo, fd, h.from.port);
@@ -213,7 +232,7 @@ export function explainL2(topo: Topo, from: Receiver, targetDevice: string, targ
     if (!st.up) {
       const off = [l.a, l.b].find((e) => {
         const ed = net.devices[e.device];
-        return ed && !isHost(ed) && ed.running.interfaces[e.port]?.shutdown;
+        return ed && hasConfig(ed) && ed.running.interfaces[e.port]?.shutdown;
       });
       const offDev = off ? net.devices[off.device] : undefined;
       if (off && offDev) {
@@ -255,6 +274,11 @@ export function explainL2(topo: Topo, from: Receiver, targetDevice: string, targ
           hint: `L'adresse de gestion doit être sur l'interface du VLAN où se trouve l'émetteur (interface vlan ${vlan}).`,
         };
       }
+    } else if (td.kind === 'ap') {
+      if (!isRadio(h.to.port) && tag !== apTag(td)) {
+        const mode = fd.kind === 'switch' ? (() => { const op = portOp(topo, fd, h.from.port); return op.mode === 'access' ? `en accès VLAN ${op.accessVlan}` : `trunk, VLAN natif ${op.native}`; })() : 'carte réseau';
+        return apIngressDiag(td, fd, h.from.port, tag, mode);
+      }
     } else if (isHost(td)) {
       if (tag !== null) {
         return {
@@ -278,9 +302,11 @@ function egressProblem(sw: SwitchDevice, port: string, op: PortOp, v: number, pe
     return {
       ...base,
       reason: `${sw.label} ${shortIf(port)} (vers ${peer.label}) est en accès dans le VLAN ${op.accessVlan} : la trame du VLAN ${v} ne sort pas par ce port.`,
-      hint: peer.kind === 'switch' || peer.kind === 'router'
-        ? `Si ce lien doit transporter plusieurs VLAN, mettez ${shortIf(port)} en trunk (switchport mode trunk).`
-        : `Si ${peer.label} doit être dans le VLAN ${v} : interface ${port}, puis switchport access vlan ${v}.`,
+      hint: peer.kind === 'ap' && peer.wifi.vlan !== 1
+        ? `${peer.label} étiquette son réseau Wi-Fi (VLAN ${peer.wifi.vlan}) : le port en face doit être un trunk (interface ${port}, switchport mode trunk).`
+        : peer.kind === 'switch' || peer.kind === 'router'
+          ? `Si ce lien doit transporter plusieurs VLAN, mettez ${shortIf(port)} en trunk (switchport mode trunk).`
+          : `Si ${peer.label} doit être dans le VLAN ${v} : interface ${port}, puis switchport access vlan ${v}.`,
     };
   }
   if (op.mode === 'trunk' && op.allowed !== null && !op.allowed.has(v)) {
@@ -294,10 +320,12 @@ function ingressProblem(sw: SwitchDevice, port: string, op: PortOp, c: { error: 
   if (c.error === 'tagged-on-access') {
     return {
       ...base,
-      reason: `${sw.label} ${shortIf(port)} est en accès (VLAN ${op.accessVlan}) mais reçoit des trames étiquetées VLAN ${c.vlan} : en face, ${peer.label} ${shortIf(peerPort)} envoie en 802.1Q (trunk ou sous-interface).`,
+      reason: `${sw.label} ${shortIf(port)} est en accès (VLAN ${op.accessVlan}) mais reçoit des trames étiquetées VLAN ${c.vlan} : en face, ${peer.label} ${shortIf(peerPort)} envoie en 802.1Q (${peer.kind === 'ap' ? `VLAN de son réseau Wi-Fi` : 'trunk ou sous-interface'}).`,
       hint: peer.kind === 'router'
         ? `Pour un routeur avec sous-interfaces, le port du switch doit être en trunk : interface ${port}, switchport mode trunk.`
-        : 'Mettez les deux côtés du lien en trunk : switchport mode trunk.',
+        : peer.kind === 'ap'
+          ? `${peer.label} place son réseau Wi-Fi dans le VLAN ${c.vlan} (trames étiquetées) : interface ${port}, switchport mode trunk. Ou mettez le VLAN 1 sur ${peer.label} et laissez ${shortIf(port)} en accès VLAN ${op.accessVlan}.`
+          : 'Mettez les deux côtés du lien en trunk : switchport mode trunk.',
     };
   }
   if (c.error === 'not-allowed') {

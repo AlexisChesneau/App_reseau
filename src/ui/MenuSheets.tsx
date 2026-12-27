@@ -14,9 +14,10 @@ export function AddSheet({ onAdd, onClose }: { onAdd: (k: DeviceKind) => void; o
   const items: [DeviceKind, string, string][] = [
     ['router', 'Routeur', '3 ports G0/0 à G0/2, éteints par défaut'],
     ['switch', 'Switch L2', '24 ports Fa + 2 ports Gi, actifs, VLAN 1'],
-    ['laptop', 'Laptop', 'Une carte réseau, IP fixe ou DHCP'],
+    ['laptop', 'Laptop', 'Câble ou Wi-Fi, IP fixe ou DHCP'],
     ['pc', 'Poste fixe', 'PC de bureau : une carte réseau filaire, navigateur web'],
     ['server', 'Serveur', 'Services DHCP, DNS et Web à configurer'],
+    ['ap', 'Point d\'accès', 'Wi-Fi : SSID, ouvert ou WPA2, VLAN ; un port Gi0'],
     ['firewall', 'Pare-feu', '3 ports G0/0 à G0/2 : inside (100), dmz (50), outside (0) à nommer'],
   ];
   return (
@@ -36,6 +37,7 @@ export function AddSheet({ onAdd, onClose }: { onAdd: (k: DeviceKind) => void; o
 /** Rôle d'une extrémité de câble : port en accès / trunk, sous-interfaces, carte réseau. */
 function endRole(topo: Topo, d: Device, port: string): string {
   if (isHost(d)) return 'carte réseau (trames sans étiquette)';
+  if (d.kind === 'ap') return d.wifi.vlan === 1 ? 'point d\'accès (trames sans étiquette, VLAN 1)' : `point d'accès (trames étiquetées 802.1Q, VLAN ${d.wifi.vlan})`;
   if (d.kind === 'switch') {
     const op = portOp(topo, d, port);
     if (op.mode === 'access') return `accès, VLAN ${op.accessVlan}${op.admin.startsWith('dynamic') ? ` (mode ${op.admin})` : ''}`;
@@ -220,6 +222,14 @@ export function AboutSheet({ onClose }: { onClose: () => void }) {
         <li>Carte réseau : champ Serveur DNS ; terminal : ping et tracert par nom, nslookup nom [serveur]</li>
         <li>Chaque requête DNS (UDP 53) ou web (TCP 80) est un vrai paquet : ACL, NAT et pare-feu s'appliquent, et un blocage est expliqué</li>
       </ul>
+      <h3>Point d'accès et Wi-Fi</h3>
+      <ul>
+        <li>Point d'accès : un port Gi0 et un formulaire (pas de terminal) : SSID, sécurité Ouvert ou WPA2-Personnel avec clé (8 à 63 caractères), VLAN</li>
+        <li>VLAN 1 : trames sans étiquette sur le câble (port du switch en accès) ; autre VLAN : trames étiquetées 802.1Q (port du switch en trunk)</li>
+        <li>Laptop : Câble ou Wi-Fi dans Carte réseau (une seule configuration IP, sur la carte active) ; la carte Wi-Fi a sa propre adresse MAC</li>
+        <li>Réseaux visibles, clé refusée, SSID introuvable : expliqués ; la connexion Wi-Fi est dessinée en pointillé sur le schéma</li>
+        <li>Terminal du laptop : netsh wlan show interfaces, netsh wlan show networks ; ipconfig affiche la carte réseau sans fil</li>
+      </ul>
       <h3>Limites connues</h3>
       <ul>
         <li>STP simplifié, calculé VLAN par VLAN : un lien qui crée une boucle est bloqué pour ce VLAN, sans élection ni délai.</li>
@@ -237,6 +247,7 @@ export function AboutSheet({ onClose }: { onClose: () => void }) {
         <li>Les temps de ping sont indicatifs (1 ms par routeur traversé).</li>
         <li>Serveur : DNS avec enregistrements A seulement (pas de recherche inverse, pas de redirection vers d'autres serveurs DNS) ; site web en texte simple, http:// seulement (pas de HTTPS) ; pas de FTP ni de messagerie ; pas de SSH vers un serveur.</li>
         <li>Les routeurs ne font pas de résolution de noms (ping par nom depuis IOS non géré).</li>
+        <li>Wi-Fi : pas de portée radio ni de signal (tous les points d'accès sont « à portée »), un seul SSID par point d'accès, pas de WPA3 ni d'entreprise (802.1X), pas de contrôleur Wi-Fi ; le poste fixe et le serveur restent filaires ; avec deux points d'accès au même SSID, le laptop choisit le premier (pas d'itinérance).</li>
       </ul>
     </Sheet>
   );

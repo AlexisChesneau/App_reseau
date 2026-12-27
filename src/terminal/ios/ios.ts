@@ -6,7 +6,7 @@ import {
   settle, snapshotStatus, statusLogs, traceroute, ipToInt, maskToPrefix,
   analyze, ospfRouterId, checkSecret,
   type ConsoleLog, type IfConfig, type IosDevice, type Network, type StaticRoute, type SwitchDevice,
-  isHost,
+  isIos,
 } from '../../engine';
 import { diagLines } from '../diag';
 import { trimTrace } from '../trace';
@@ -834,7 +834,7 @@ export class IosTerminal implements Terminal {
 
   private get dev(): IosDevice {
     const d = this.env.net.devices[this.env.deviceId];
-    if (!d || isHost(d) || d.kind === 'firewall') throw new Error('Équipement IOS introuvable');
+    if (!d || !isIos(d)) throw new Error('Équipement IOS introuvable');
     return d;
   }
 
@@ -946,8 +946,9 @@ export class IosTerminal implements Terminal {
       }
     }
     let res = parse(tree, line);
-    // En sous-mode, une commande du mode global est acceptée (comme sur IOS) et ramène en (config).
-    if (!res.ok && SUB_MODES.includes(c.s.mode) && res.error === 'invalid' && res.pos === tokenize(line)[0]?.start) {
+    // En sous-mode, une commande invalide ici mais valide en mode global est acceptée (comme sur IOS) et ramène
+    // en (config) : « ip dhcp pool », « ip route » ou « ip nat inside source » tapés en (config-if), par exemple.
+    if (!res.ok && SUB_MODES.includes(c.s.mode) && res.error === 'invalid') {
       const g = parse(configTree(c.dev.kind), line);
       if (g.ok) {
         toConfig(c.s);

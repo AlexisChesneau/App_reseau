@@ -170,3 +170,24 @@ describe('recette : boucle de routage', () => {
     expect(out).toContain('Sur R2 : interface GigabitEthernet0/0, puis no shutdown.');
   });
 });
+
+describe('recette : commande globale tapée dans un sous-mode', () => {
+  it('« ip dhcp pool », « ip route », « ip nat inside source » tapés en (config-if) sont acceptés comme sur IOS', async () => {
+    const { createDevice, emptyNetwork } = await import('../src/engine');
+    const net = emptyNetwork();
+    const r = createDevice(net, 'router', 0, 0, { id: 'R1', label: 'R1' }) as import('../src/engine').RouterDevice;
+    const t = ios(net, 'R1');
+    const out = run(t, 'enable', 'configure terminal', 'interface g0/0', 'ip address 192.168.1.1 255.255.255.0',
+      'ip dhcp pool LAN', 'network 192.168.1.0 255.255.255.0', 'default-router 192.168.1.1',
+      'interface g0/1', 'ip route 0.0.0.0 0.0.0.0 10.0.0.2',
+      'interface g0/1', 'ip nat inside source list 1 interface g0/1 overload', 'end');
+    expect(out).not.toContain('Invalid input');
+    expect(r.running.dhcpPools?.LAN).toMatchObject({ network: '192.168.1.0', defaultRouter: '192.168.1.1' });
+    expect(r.running.routes).toEqual([expect.objectContaining({ network: '0.0.0.0', nextHop: '10.0.0.2' })]);
+    expect(r.running.nat?.overload).toEqual([{ acl: '1', iface: 'GigabitEthernet0/1' }]);
+    // Une vraie erreur reste signalée là où elle est (pas de repli si la commande n'existe pas non plus en global).
+    const bad = run(t, 'configure terminal', 'interface g0/0', 'ip adress 1.1.1.1 255.0.0.0');
+    expect(bad).toContain('% Invalid input detected at \'^\' marker.');
+    expect(bad).toContain('Router(config-if)#ip adress');
+  });
+});

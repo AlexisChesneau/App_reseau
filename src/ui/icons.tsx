@@ -66,6 +66,23 @@ export function DeviceGlyph({ kind }: { kind: DeviceKind }) {
       </g>
     );
   }
+  if (kind === 'ap') {
+    return (
+      <g>
+        {/* boîtier plat surmonté d'ondes : le point d'accès diffuse le Wi-Fi */}
+        <g stroke="#f7a1d0" strokeWidth="2.6" strokeLinecap="round" fill="none">
+          <path d="M-7 -12 A9 9 0 0 1 7 -12" />
+          <path d="M-13 -17 A16 16 0 0 1 13 -17" />
+          <path d="M-19 -22 A23 23 0 0 1 19 -22" />
+        </g>
+        <rect x="-26" y="-4" width="52" height="20" rx="10" fill="#5a2a48" stroke="#f7a1d0" strokeWidth="2" />
+        <g fill="#ffe3f2">
+          <circle cx="-12" cy="6" r="2.2" />
+          <circle cx="-4" cy="6" r="2.2" />
+        </g>
+      </g>
+    );
+  }
   return (
     <g>
       <rect x="-21" y="-20" width="42" height="28" rx="3" fill="#3b3f4a" stroke="#ffcf7a" strokeWidth="2" />
@@ -105,6 +122,7 @@ const PATHS = {
   cross: 'M6 6l12 12M18 6L6 18',
   warn: 'M12 4l9 16H3zM12 10v4M12 17h.01',
   restart: 'M4 12a8 8 0 108-8H7M10 1L7 4l3 3',
+  wifi: 'M2 9a15 15 0 0120 0M5 12.5a10 10 0 0114 0M8.5 16a5 5 0 017 0M12 19.5h.01',
 } as const;
 
 export type IconName = keyof typeof PATHS;

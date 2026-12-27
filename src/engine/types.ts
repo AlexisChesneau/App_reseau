@@ -1,7 +1,7 @@
 // Modèle de données du réseau simulé.
 // Tout est en JSON pur : sauvegarde, export et import sans conversion.
 
-export type DeviceKind = 'router' | 'switch' | 'laptop' | 'pc' | 'server' | 'firewall';
+export type DeviceKind = 'router' | 'switch' | 'laptop' | 'pc' | 'server' | 'firewall' | 'ap';
 /** Postes avec une seule carte réseau configurée comme sous Windows : laptop, poste fixe, serveur. */
 export type HostKind = 'laptop' | 'pc' | 'server';
 
@@ -294,10 +294,23 @@ export interface ServerServices {
   http: { on: boolean; title: string; body: string };
 }
 
-/** Laptop, poste fixe ou serveur : une carte réseau. */
+/**
+ * Laptop : carte Wi-Fi (sa propre adresse MAC). « on » : le laptop utilise le Wi-Fi au lieu du câble
+ * (une seule configuration IP, sur la carte active). Réseau choisi et clé saisie.
+ */
+export interface HostWifi {
+  mac: string;
+  on: boolean;
+  ssid: string;
+  key: string;
+}
+
+/** Laptop, poste fixe ou serveur : une carte réseau (et une carte Wi-Fi pour le laptop). */
 export interface HostDevice extends BaseDevice {
   kind: HostKind;
   ipConfig: LaptopIpConfig;
+  /** Laptop uniquement : carte Wi-Fi. */
+  wifi?: HostWifi;
   /** Serveur uniquement : services DHCP, DNS et Web. */
   services?: ServerServices;
   /** Serveur uniquement : baux DHCP accordés. */
@@ -314,7 +327,27 @@ export interface FirewallDevice extends BaseDevice {
   state?: IosState;
 }
 
-export type Device = RouterDevice | SwitchDevice | HostDevice | FirewallDevice;
+/** Réglages Wi-Fi d'un point d'accès : un SSID, sa sécurité et son VLAN. */
+export interface ApWifi {
+  /** Vide : aucun réseau diffusé. */
+  ssid: string;
+  security: 'open' | 'wpa2';
+  /** WPA2-Personnel : clé partagée (8 à 63 caractères). */
+  key: string;
+  /** VLAN du SSID. 1 : trames sans étiquette sur le câble ; autre : étiquetées 802.1Q. */
+  vlan: number;
+}
+
+/**
+ * Point d'accès autonome : pont entre ses clients Wi-Fi et son port Ethernet (GigabitEthernet0).
+ * Il n'a pas d'adresse IP et se configure par un formulaire (pas de terminal).
+ */
+export interface ApDevice extends BaseDevice {
+  kind: 'ap';
+  wifi: ApWifi;
+}
+
+export type Device = RouterDevice | SwitchDevice | HostDevice | FirewallDevice | ApDevice;
 export type IosDevice = RouterDevice | SwitchDevice;
 /** Équipement qui a une running-config (IOS ou pare-feu). */
 export type ConfigDevice = IosDevice | FirewallDevice;
@@ -359,3 +392,14 @@ export function isHost(d: Device): d is HostDevice {
 export function hostWord(d: { kind: DeviceKind }): string {
   return d.kind === 'server' ? 'serveur' : d.kind === 'pc' ? 'poste fixe' : 'laptop';
 }
+
+/** Équipement qui a une running-config (routeur, switch, pare-feu). */
+export function hasConfig(d: Device): d is ConfigDevice {
+  return d.kind === 'router' || d.kind === 'switch' || d.kind === 'firewall';
+}
+
+/** Nom de l'interface Wi-Fi d'un laptop (comme sous Windows). */
+export const WIFI_IF = 'Wi-Fi';
+/** Port virtuel d'un point d'accès vers un client Wi-Fi (jamais affiché tel quel). */
+export const RADIO_PREFIX = 'Radio:';
+export const isRadio = (port: string) => port.startsWith(RADIO_PREFIX);

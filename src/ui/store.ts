@@ -4,6 +4,7 @@ import {
   addLink, createDevice, emptyNetwork, exportNetwork, importNetwork, reloadDevice, removeDevice,
   removeLink, renewLaptop, settle, snapshotStatus, statusLogs,
   type ConsoleLog, type DhcpResult, type HttpResult, type ServerServices, type Device, type DeviceKind, type LaptopIpConfig, type Link, type LinkEnd, type Network, isHost,
+  hasConfig, releaseBindings, wifiStatus, type ApWifi,
 } from '../engine';
 import { labById, type LabState } from '../labs';
 import { idbGet, idbSet } from '../storage/idb';
@@ -312,6 +313,55 @@ export class Store {
     this.mutate(() => fn(svc));
   }
 
+  /** Carte utilisée par chaque laptop (« eth », ou « wifi:<point d'accès> » / « wifi: » si non associé). */
+  private attachments(): Map<string, string> {
+    const m = new Map<string, string>();
+    for (const d of Object.values(this.net.devices)) {
+      if (d.kind !== 'laptop') continue;
+      const s = wifiStatus(this.net, d);
+      m.set(d.id, d.wifi?.on ? `wifi:${s.state === 'ok' ? s.ap.id : ''}` : 'eth');
+    }
+    return m;
+  }
+
+  /**
+   * Applique un changement Wi-Fi. Comme Windows, un laptop en DHCP qui change de carte ou de point d'accès
+   * rend son bail puis redemande une adresse. Renvoie le résultat DHCP du laptop « focus ».
+   */
+  private rewire(change: () => void, focus?: string): DhcpResult | null {
+    let r: DhcpResult | null = null;
+    this.mutate(() => {
+      const before = this.attachments();
+      change();
+      for (const [id, now] of this.attachments()) {
+        const was = before.get(id);
+        const d = this.net.devices[id];
+        if (was === now || !d || !isHost(d) || d.ipConfig.mode !== 'dhcp') continue;
+        // Bail rendu par l'ancienne carte (identifié par son adresse MAC), puis nouvelle demande.
+        releaseBindings(this.net, was === 'eth' ? d.ports[0]!.mac : d.wifi!.mac);
+        d.ipConfig = { mode: 'dhcp', ip: '', mask: '', gateway: '' };
+        const res = renewLaptop(this.net, id);
+        if (id === focus) r = res;
+      }
+    });
+    return r;
+  }
+
+  /** Point d'accès : nouveaux réglages Wi-Fi (les laptops concernés se reconnectent). */
+  updateAp(id: string, wifi: ApWifi) {
+    const d = this.net.devices[id];
+    if (d?.kind !== 'ap') return;
+    this.rewire(() => { d.wifi = { ...wifi }; });
+  }
+
+  /** Laptop : câble ou Wi-Fi, réseau choisi et clé. Renvoie la demande DHCP faite à la reconnexion. */
+  setLaptopWifi(id: string, w: { on: boolean; ssid: string; key: string }): DhcpResult | null {
+    const d = this.net.devices[id];
+    if (d?.kind !== 'laptop' || !isHost(d) || !d.wifi) return null;
+    const wifi = d.wifi;
+    return this.rewire(() => { Object.assign(wifi, w); }, id);
+  }
+
   /** Navigateur d'un poste : adresse tapée et dernière page (gardées en changeant d'onglet). */
   browserState(id: string): BrowserState {
     let b = this.browsers.get(id);
@@ -334,7 +384,7 @@ export class Store {
   /** Éteindre / rallumer : la running-config non enregistrée est perdue. */
   reboot(id: string) {
     const d = this.net.devices[id];
-    if (!d || isHost(d)) return;
+    if (!d || !hasConfig(d)) return;
     const had = !!d.startup;
     this.mutate(() => reloadDevice(this.net, id));
     const t = this.terms.get(id);

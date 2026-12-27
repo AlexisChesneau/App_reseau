@@ -1,7 +1,7 @@
 // DHCP : serveur sur le routeur (ip dhcp pool) ou sur un serveur (service DHCP), relais (ip helper-address), client sur les postes.
 
 import { evalAcl } from './acl';
-import { shortIf } from './devices';
+import { hostNic, shortIf } from './devices';
 import { broadcastOf, intToIp, ipToInt, isIpv4, isValidMask, maskToPrefix, networkOf, sameSubnet } from './ip';
 import { BROADCAST, explainL2, sendFrame } from './l2';
 import { travelRetry, upIpInterfaces, type Packet } from './l3';
@@ -82,7 +82,7 @@ function allocate(net: Network, d: DhcpServerDevice, scope: Scope, mac: string):
   const used = new Set(bindings.filter((b) => b.mac !== mac).map((b) => b.ip));
   // Détection de conflit (le serveur vérifie avant d'attribuer) : adresses déjà configurées ailleurs.
   for (const o of Object.values(net.devices)) {
-    for (const i of ipInterfacesRaw(o)) if (!(isHost(o) && o.ports[0]?.mac === mac)) used.add(i.ip);
+    for (const i of ipInterfacesRaw(o)) if (!(isHost(o) && hostNic(o).mac === mac)) used.add(i.ip);
   }
   for (let n = scope.first; n <= scope.last; n++) {
     const ip = intToIp(n);
@@ -140,7 +140,7 @@ export function dhcpRequest(net: Network, laptopId: string): DhcpResult {
   const pc = net.devices[laptopId] as LaptopDevice | undefined;
   const notes: string[] = [];
   if (!pc || !isHost(pc)) return { notes };
-  const nic = pc.ports[0]!;
+  const nic = hostNic(pc);
   if (ifState(topo, pc, nic.name) !== 'up') return { noMedia: true, notes };
 
   const problems: Diagnostic[] = [];
@@ -332,10 +332,10 @@ function noServerHere(r: RouterDevice, iface: string, ip: string, mask: string):
 
 /** Personne n'a reçu le broadcast : on cherche ce qui sépare le poste des serveurs ou relais possibles. */
 function noReceiver(topo: Topo, pc: LaptopDevice): Diagnostic {
-  const nic = pc.ports[0]!.name;
+  const nic = hostNic(pc).name;
   for (const d of Object.values(topo.net.devices)) {
     if (d.kind === 'server' && d.services?.dhcp.on && d.ipConfig.ip) {
-      const why = explainL2(topo, { device: pc.id, iface: nic }, d.id, d.ports[0]!.name);
+      const why = explainL2(topo, { device: pc.id, iface: nic }, d.id, hostNic(d).name);
       if (why) return { ...why, reason: `La demande DHCP (broadcast) de ${pc.label} n'atteint pas le serveur ${d.label}. ${why.reason}` };
       continue;
     }
@@ -363,7 +363,7 @@ export function renewLaptop(net: Network, id: string): DhcpResult {
   const r = dhcpRequest(net, id);
   if (r.noMedia) return r;
   pc.arp = [];
-  const mac = pc.ports[0]!.mac;
+  const mac = hostNic(pc).mac;
   pc.ipConfig = r.lease
     ? { mode: 'dhcp', ip: r.lease.ip, mask: r.lease.mask, gateway: r.lease.gateway, dhcpServer: r.lease.server, ...(r.lease.dns ? { dns: r.lease.dns } : {}) }
     : { mode: 'dhcp', ip: apipa(mac), mask: '255.255.0.0', gateway: '' };
@@ -374,7 +374,7 @@ export function renewLaptop(net: Network, id: string): DhcpResult {
 export function releaseLaptop(net: Network, id: string): void {
   const pc = net.devices[id];
   if (!pc || !isHost(pc)) return;
-  releaseBindings(net, pc.ports[0]!.mac);
+  releaseBindings(net, hostNic(pc).mac);
   pc.arp = [];
   pc.ipConfig = { mode: 'dhcp', ip: '', mask: '', gateway: '' };
 }

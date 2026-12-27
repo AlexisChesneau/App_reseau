@@ -3,6 +3,7 @@
 import {
   analyze, dnsQuery, hashSecret, ifState, isDnsName, isApipa, isIpv4, macWindows, ping, releaseLaptop, renewLaptop, settle, sshAuth, sshConnect, traceroute,
   type ConsoleLog, type DnsAnswer, type IosDevice, type LaptopDevice, type Network, isHost,
+  hostNic, hostWord, securityText, visibleNetworks, wifiStatus, WIFI_IF,
 } from '../../engine';
 import { diagBlock, diagLines } from '../diag';
 import { IosTerminal } from '../ios/ios';
@@ -15,6 +16,7 @@ const COMMANDS: [string, string][] = [
   ['help', 'Liste des commandes'],
   ['ipconfig', 'ipconfig [/all] : configuration IP'],
   ['ipconfig', 'ipconfig /renew | /release : DHCP'],
+  ['netsh', 'netsh wlan show interfaces | networks : Wi-Fi (laptop)'],
   ['nslookup', 'nslookup nom [serveur] : interroge le serveur DNS'],
   ['ping', 'ping [-n nombre] adresse ou nom : teste la connexion'],
   ['ssh', 'ssh -l utilisateur adresse : administration à distance'],
@@ -26,7 +28,6 @@ const WIN_USER = 'utilisateur';
 
 /** Commandes Windows réelles que le simulateur ne gère pas (on le dit franchement). */
 const KNOWN_UNSUPPORTED: Record<string, string> = {
-  netsh: 'Configurez l\'adresse IP dans l\'onglet « Carte réseau ».',
   route: '',
   netstat: '',
   telnet: 'Utilisez ssh.',
@@ -113,6 +114,7 @@ export class LaptopTerminal implements Terminal {
       case 'ping': res = this.ping(args); break;
       case 'tracert': res = this.tracert(args); break;
       case 'nslookup': res = this.nslookup(args); break;
+      case 'netsh': res = this.netsh(args); break;
       case 'arp': res = this.arp(args); break;
       case 'ssh': return [echo, ...this.ssh(args)];
       case 'help':
@@ -147,8 +149,13 @@ export class LaptopTerminal implements Terminal {
         ];
       }
       settle(this.net);
-      if (ifState(analyze(this.net), d, d.ports[0]!.name) !== 'up') {
-        return [out(''), out('Aucune opération ne peut être effectuée sur Ethernet tant que son média est déconnecté.')];
+      const nic = hostNic(d).name;
+      if (ifState(analyze(this.net), d, nic) !== 'up') {
+        const w = wifiStatus(this.net, d);
+        return [
+          out(''), out(`Aucune opération ne peut être effectuée sur ${nic} tant que son média est déconnecté.`),
+          ...(w.state !== 'ok' && w.state !== 'off' ? diagBlock(w.diag, undefined, 'Wi-Fi non connecté') : []),
+        ];
       }
       if (opts.includes('/release')) {
         releaseLaptop(this.net, this.deviceId);
@@ -170,17 +177,18 @@ export class LaptopTerminal implements Terminal {
   private ipconfigText(all: boolean): OutLine[] {
     settle(this.net);
     const d = this.dev;
-    const up = ifState(analyze(this.net), d, d.ports[0]!.name) === 'up';
+    const nic = hostNic(d);
+    const up = ifState(analyze(this.net), d, nic.name) === 'up';
     const c = d.ipConfig;
     const dhcp = c.mode === 'dhcp';
     const lines = ['', 'Configuration IP', ''];
     if (all) lines.push(`   Nom de l'hôte . . . . . . . . . . : ${d.label}`, '');
-    lines.push('Carte Ethernet Ethernet :', '');
+    lines.push(nic.name === WIFI_IF ? 'Carte réseau sans fil Wi-Fi :' : 'Carte Ethernet Ethernet :', '');
     if (!up) {
       lines.push('   Statut du média. . . . . . . . . . . . : Média déconnecté');
     } else {
       if (all) {
-        lines.push(`   Adresse physique . . . . . . . . . . . : ${macWindows(d.ports[0]!.mac).toUpperCase()}`);
+        lines.push(`   Adresse physique . . . . . . . . . . . : ${macWindows(nic.mac).toUpperCase()}`);
         lines.push(`   DHCP activé. . . . . . . . . . . . . . : ${dhcp ? 'Oui' : 'Non'}`);
       }
       if (dhcp && isApipa(c.ip)) lines.push(`   Adresse IPv4 d'autoconfiguration . . . : ${c.ip}(préféré)`);
@@ -193,6 +201,59 @@ export class LaptopTerminal implements Terminal {
     const res = lines.map(out);
     if (up && dhcp && isApipa(c.ip)) res.push(note('Adresse 169.254.x.x (APIPA) : aucun serveur DHCP n\'a répondu. Tapez ipconfig /renew après avoir corrigé le réseau.'));
     return res;
+  }
+
+  // --- Wi-Fi (netsh wlan) --------------------------------------------------------
+  private netsh(args: string[]): OutLine[] {
+    const a = args.map((x) => x.toLowerCase());
+    const d = this.dev;
+    const known = a[0] === 'wlan' && a[1] === 'show' && ['interfaces', 'interface', 'networks', 'network'].includes(a[2] ?? '') && a.length === 3;
+    if (!known) {
+      const connect = a[0] === 'wlan' && a[1] === 'connect';
+      return [err(`Cette commande netsh n'est pas gérée par le simulateur. Formes gérées : netsh wlan show interfaces, netsh wlan show networks.${connect ? ' Pour se connecter, utilisez l\'onglet « Carte réseau ».' : ''}`)];
+    }
+    if (d.kind !== 'laptop' || !d.wifi) {
+      return [out('Le service de configuration automatique de réseau sans fil (wlansvc) n\'est pas en cours d\'exécution.'), note(`${d.label} est un ${hostWord(d)} : il n'a pas de carte Wi-Fi (seul le laptop en a une).`)];
+    }
+    if (!d.wifi.on) {
+      return [out('Il n\'y a aucune interface sans fil sur le système.'), note(`${d.label} utilise le câble : sa carte Wi-Fi est désactivée. Onglet Carte réseau, choisissez « Wi-Fi ».`)];
+    }
+    const colon = (mac: string) => macWindows(mac).toLowerCase().replace(/-/g, ':');
+    const auth = (sec: 'open' | 'wpa2') => (sec === 'open' ? 'Ouvrir' : 'WPA2 - Personnel');
+    const enc = (sec: 'open' | 'wpa2') => (sec === 'open' ? 'Aucun' : 'CCMP');
+    if (a[2]!.startsWith('network')) {
+      const nets = visibleNetworks(this.net);
+      const lines = [out(''), out('Nom de l\'interface : Wi-Fi'), out(`Il y a actuellement ${nets.length} réseau${nets.length > 1 ? 'x' : ''} visible${nets.length > 1 ? 's' : ''}.`)];
+      nets.forEach((n, i) => lines.push(
+        out(''), out(`SSID ${i + 1} : ${n.ssid}`),
+        out('    Type de réseau          : Infrastructure'),
+        out(`    Authentification        : ${auth(n.security)}`),
+        out(`    Chiffrement             : ${enc(n.security)}`),
+      ));
+      if (!nets.length) lines.push(note('Aucun point d\'accès ne diffuse de réseau : configurez un SSID sur un point d\'accès (touchez-le sur le schéma).'));
+      return lines;
+    }
+    const w = wifiStatus(this.net, d);
+    const lines = [
+      out(''), out('Il existe 1 interface sur le système :'), out(''),
+      out('    Nom                    : Wi-Fi'),
+      out('    Description            : Carte réseau sans fil (simulée)'),
+      out(`    Adresse physique       : ${colon(d.wifi.mac)}`),
+      out(`    État                   : ${w.state === 'ok' ? 'connecté' : 'déconnecté'}`),
+    ];
+    if (w.state === 'ok') {
+      lines.push(
+        out(`    SSID                   : ${w.ap.wifi.ssid}`),
+        out(`    BSSID                  : ${colon(w.ap.ports[0]!.mac)}`),
+        out('    Type de réseau         : Infrastructure'),
+        out(`    Authentification       : ${auth(w.ap.wifi.security)}`),
+        out(`    Chiffrement            : ${enc(w.ap.wifi.security)}`),
+        out('    Mode de connexion      : Profil'),
+        out(`    Profil                 : ${w.ap.wifi.ssid}`),
+        note(`Associé à ${w.ap.label} (${securityText(w.ap.wifi.security)}, VLAN ${w.ap.wifi.vlan}). La portée radio et le signal ne sont pas simulés.`),
+      );
+    } else if (w.state !== 'off') lines.push(...diagBlock(w.diag, undefined, 'Wi-Fi non connecté'));
+    return lines;
   }
 
   // --- SSH ---------------------------------------------------------------------

@@ -2,7 +2,7 @@
 
 import {
   addLink, analyze, createDevice, echo, emptyNetwork, liveConns, routingTable, sameSubnet, saveConfig, sshConnect,
-  type FirewallDevice, type IosDevice, type LaptopDevice, type Network, type SwitchDevice, isHost } from '../engine';
+  type FirewallDevice, type IosDevice, type LaptopDevice, type Network, type SwitchDevice, hasConfig } from '../engine';
 import { cloneNet, customCheck, dev, pingCheck, savedCheck } from './checks';
 import type { CheckResult, Lab, LabCheck } from './types';
 
@@ -117,7 +117,7 @@ export const firewallLab: Lab = {
   checks: () => [
     customCheck('Le FAI n\'a aucune route vers les réseaux privés', (net) => {
       const fai = dev(net, 'FAI');
-      if (!fai || isHost(fai)) return missing('FAI');
+      if (!fai || !hasConfig(fai)) return missing('FAI');
       const priv = routingTable(analyze(net), fai).find((r) => r.type !== 'C' && (sameSubnet(r.network, '192.168.0.0', '255.255.0.0') || sameSubnet(r.network, '172.16.0.0', '255.240.0.0')));
       return priv ? { ok: false, detail: `Le FAI a une route vers ${priv.network} : supprimez-la, c'est la NAT du pare-feu qui doit faire le travail.` } : { ok: true };
     }),

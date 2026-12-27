@@ -4,7 +4,7 @@ import { renderAcls } from './acl';
 import { factoryOf, ifaceOrder } from './devices';
 import { DEFAULT_VTY } from './ssh';
 import type { ConfigDevice, IosConfig, IosDevice, LineConfig, Network, StaticRoute } from './types';
-import { isHost } from './types';
+import { hasConfig } from './types';
 import { isSvi } from './vlan';
 
 const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
@@ -95,7 +95,7 @@ export function isSaved(dev: ConfigDevice): boolean {
  */
 export function reloadDevice(net: Network, id: string): void {
   const dev = net.devices[id];
-  if (!dev || isHost(dev)) return;
+  if (!dev || !hasConfig(dev)) return;
   dev.running = dev.startup ? clone(dev.startup) : factoryOf(dev.kind);
   dev.arp = [];
   delete dev.state;

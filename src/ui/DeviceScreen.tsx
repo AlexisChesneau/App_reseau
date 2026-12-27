@@ -1,11 +1,12 @@
 // Écran d'un équipement : terminal, carte réseau (laptop), actions.
 
 import { useState } from 'react';
-import { KIND_LABEL, isApipa, isHost, isHostAddress, isIpv4, isValidMask, sameSubnet, type DhcpResult, type LaptopDevice } from '../engine';
+import { KIND_LABEL, hasConfig, isApipa, isHost, isHostAddress, isIpv4, isValidMask, sameSubnet, type DhcpResult, type LaptopDevice } from '../engine';
 import { Icon } from './icons';
 import { Confirm, KindIcon, Sheet, Toast } from './Sheet';
 import { BrowserView, IP_INPUT, MASKS, ServicesForm, ipText } from './HostTabs';
 import { TerminalView } from './TerminalView';
+import { ApForm, ConnPanel } from './WifiTabs';
 import { store } from './store';
 
 interface Props {
@@ -33,7 +34,7 @@ export function DeviceScreen({ id, version, onClose }: Props) {
     setFont(f);
   };
   if (!d) return null;
-  const sub = isHost(d) ? KIND_LABEL[d.kind] : `${KIND_LABEL[d.kind]} · hostname ${d.running.hostname}`;
+  const sub = hasConfig(d) ? `${KIND_LABEL[d.kind]} · hostname ${d.running.hostname}` : KIND_LABEL[d.kind];
 
   return (
     <div className="screen">
@@ -41,8 +42,8 @@ export function DeviceScreen({ id, version, onClose }: Props) {
         <button className="iconbtn" onClick={onClose} aria-label="Retour au schéma"><Icon name="back" /></button>
         <KindIcon kind={d.kind} size={36} />
         <div className="name">{d.label}<small>{sub}</small></div>
-        <button className="iconbtn txt" onClick={nextFont} aria-label="Taille du texte" title="Taille du texte">Aa</button>
-        <button className={`iconbtn${wrap ? ' on' : ''}`} onClick={() => setWrap(!wrap)} aria-label="Retour à la ligne" aria-pressed={wrap} title={wrap ? 'Retour à la ligne activé' : 'Retour à la ligne désactivé'}><Icon name="wrap" /></button>
+        {d.kind !== 'ap' && <button className="iconbtn txt" onClick={nextFont} aria-label="Taille du texte" title="Taille du texte">Aa</button>}
+        {d.kind !== 'ap' && <button className={`iconbtn${wrap ? ' on' : ''}`} onClick={() => setWrap(!wrap)} aria-label="Retour à la ligne" aria-pressed={wrap} title={wrap ? 'Retour à la ligne activé' : 'Retour à la ligne désactivé'}><Icon name="wrap" /></button>}
         <button className="iconbtn" onClick={() => setMenu(true)} aria-label="Actions"><Icon name="more" size={26} /></button>
       </div>
       {isHost(d) && (
@@ -53,7 +54,8 @@ export function DeviceScreen({ id, version, onClose }: Props) {
         </div>
       )}
       <Toast inline />
-      {isHost(d) && tab === 'nic' ? <NicForm dev={d} />
+      {d.kind === 'ap' ? <ApForm key={id} dev={d} />
+        : isHost(d) && tab === 'nic' ? <NicForm key={id} dev={d} />
         : isHost(d) && tab === 'app' ? (d.kind === 'server' ? <ServicesForm key={id} dev={d} /> : <BrowserView key={id} dev={d} />)
           : <TerminalView key={id} deviceId={id} version={version} wrap={wrap} font={font} />}
 
@@ -61,7 +63,7 @@ export function DeviceScreen({ id, version, onClose }: Props) {
         <Sheet title={d.label} onClose={() => setMenu(false)}>
           <div className="list">
             <button className="item" onClick={() => { setMenu(false); setDialog('rename'); }}><span className="ico"><Icon name="edit" /></span><span className="txt">Renommer<small>Nom affiché sur le schéma</small></span></button>
-            {!isHost(d) && (
+            {hasConfig(d) && (
               <button className="item" onClick={() => { setMenu(false); setDialog('reboot'); }}><span className="ico"><Icon name="power" /></span><span className="txt">Redémarrer<small>Éteindre et rallumer : la running-config non enregistrée est perdue</small></span></button>
             )}
             <button className="item" onClick={() => { setMenu(false); setDialog('delete'); }}><span className="ico"><Icon name="trash" /></span><span className="txt">Supprimer<small>Retire l'équipement et ses câbles (annulable)</small></span></button>
@@ -75,7 +77,7 @@ export function DeviceScreen({ id, version, onClose }: Props) {
       )}
       {dialog === 'reboot' && (
         <Confirm title={`Redémarrer ${d.label} ?`} ok="Redémarrer"
-          text={!isHost(d) && d.startup ? 'La configuration enregistrée (startup-config) sera rechargée. Les changements non enregistrés seront perdus.' : 'Aucune configuration enregistrée : l\'équipement repartira en configuration d\'usine.'}
+          text={hasConfig(d) && d.startup ? 'La configuration enregistrée (startup-config) sera rechargée. Les changements non enregistrés seront perdus.' : 'Aucune configuration enregistrée : l\'équipement repartira en configuration d\'usine.'}
           onOk={() => store.reboot(id)} onClose={() => setDialog(null)} />
       )}
     </div>
@@ -102,26 +104,39 @@ export function RenameSheet({ id, current, onClose }: { id: string; current: str
   );
 }
 
+/** Onglet Carte réseau : connexion (laptop : câble ou Wi-Fi), puis configuration IP de la carte active. */
 function NicForm({ dev }: { dev: LaptopDevice }) {
+  const [dhcpMsg, setDhcpMsg] = useState<{ r: DhcpResult | null; n: number } | null>(null);
+  return (
+    <div className="nic">
+      {dev.kind === 'laptop' && dev.wifi && <ConnPanel dev={dev} onDhcp={(r) => r && setDhcpMsg({ r, n: Date.now() })} />}
+      {dev.kind === 'laptop' && <h4 className="nic-title">Adresse IP — carte {dev.wifi?.on ? 'Wi-Fi' : 'Ethernet'}</h4>}
+      <IpForm key={dhcpMsg?.n ?? 0} dev={dev} initial={dhcpMsg?.r ?? null} />
+    </div>
+  );
+}
+
+function IpForm({ dev, initial }: { dev: LaptopDevice; initial: DhcpResult | null }) {
+  const nicName = isHost(dev) && dev.kind === 'laptop' && dev.wifi?.on ? 'Wi-Fi' : 'Ethernet';
   const [mode, setMode] = useState(dev.ipConfig.mode);
   const fixed = dev.ipConfig.mode === 'static';
   const [ip, setIp] = useState(fixed ? dev.ipConfig.ip : '');
   const [mask, setMask] = useState(fixed ? dev.ipConfig.mask : '');
   const [gw, setGw] = useState(fixed ? dev.ipConfig.gateway : '');
   const [dns, setDns] = useState(fixed ? dev.ipConfig.dns ?? '' : '');
-  const [msg, setMsg] = useState<{ kind: 'ok' | 'err' | 'warn'; text: string } | null>(null);
+  const [msg, setMsg] = useState<{ kind: 'ok' | 'err' | 'warn'; text: string } | null>(() => dhcpMessage(initial, nicName));
 
   const dhcp = () => {
     setMode('dhcp');
     const r = store.setLaptopDhcp(dev.id);
-    setMsg(dhcpMessage(r));
+    setMsg(dhcpMessage(r, nicName));
   };
 
   if (mode === 'dhcp') {
     const cur = store.net.devices[dev.id];
     const c = cur && isHost(cur) ? cur.ipConfig : dev.ipConfig;
     return (
-      <div className="nic">
+      <>
         <div className="radio">
           <label><input type="radio" checked={false} onChange={() => { setMode('static'); setMsg(null); }} /> IP fixe</label>
           <label><input type="radio" checked readOnly /> DHCP</label>
@@ -138,7 +153,7 @@ function NicForm({ dev }: { dev: LaptopDevice }) {
         <p style={{ color: 'var(--muted)', fontSize: 13, lineHeight: 1.5 }}>
           Le détail d'un échec s'affiche dans l'onglet Terminal avec <b>ipconfig /renew</b>.
         </p>
-      </div>
+      </>
     );
   }
 
@@ -161,7 +176,7 @@ function NicForm({ dev }: { dev: LaptopDevice }) {
   };
 
   return (
-    <div className="nic">
+    <>
       <div className="radio">
         <label><input type="radio" checked readOnly /> IP fixe</label>
         <label><input type="radio" checked={false} onChange={dhcp} /> DHCP</label>
@@ -190,13 +205,13 @@ function NicForm({ dev }: { dev: LaptopDevice }) {
       <p style={{ color: 'var(--muted)', fontSize: 13, lineHeight: 1.5 }}>
         Vérifiez ensuite dans l'onglet Terminal avec <b>ipconfig</b> et <b>ping</b>.
       </p>
-    </div>
+    </>
   );
 }
 
-function dhcpMessage(r: DhcpResult | null): { kind: 'ok' | 'err' | 'warn'; text: string } | null {
+function dhcpMessage(r: DhcpResult | null, nic = 'Ethernet'): { kind: 'ok' | 'err' | 'warn'; text: string } | null {
   if (!r) return null;
-  if (r.noMedia) return { kind: 'err', text: 'Câble débranché ou lien inactif : aucune demande DHCP envoyée.' };
+  if (r.noMedia) return { kind: 'err', text: nic === 'Wi-Fi' ? 'Wi-Fi non connecté : aucune demande DHCP envoyée.' : 'Câble débranché ou lien inactif : aucune demande DHCP envoyée.' };
   if (!r.lease) return { kind: 'err', text: `Aucun serveur DHCP n'a répondu (adresse APIPA 169.254.x.x). ${r.diag?.reason ?? ''}` };
   if (r.notes.length) return { kind: 'warn', text: `Adresse ${r.lease.ip} obtenue. ${r.notes.join(' ')}` };
   return { kind: 'ok', text: `Adresse ${r.lease.ip} obtenue auprès de ${r.lease.server}.` };

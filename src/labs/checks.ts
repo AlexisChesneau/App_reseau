@@ -2,7 +2,7 @@
 // Chaque test tourne sur une copie du réseau, pour ne pas toucher à celui de l'élève.
 
 import {
-  BROADCAST, analyze, echo, findByLabel, isSaved, linksOf, portOp, sendFrame, shortIf, type Device, type Network, isHost } from '../engine';
+  BROADCAST, analyze, echo, findByLabel, isSaved, linksOf, portOp, sendFrame, shortIf, type Device, type Network, hasConfig, hostNic, isHost } from '../engine';
 import type { CheckResult, LabCheck } from './types';
 
 export const cloneNet = (net: Network): Network => JSON.parse(JSON.stringify(net)) as Network;
@@ -37,7 +37,7 @@ export function hostnameCheck(id: string, expected: string): LabCheck {
     run: (net) => {
       const d = dev(net, id);
       if (!d) return missing(id);
-      if (isHost(d)) return { ok: false, detail: `${id} n'est pas un équipement IOS.` };
+      if (!hasConfig(d)) return { ok: false, detail: `${id} n'est pas un équipement IOS.` };
       return d.running.hostname === expected ? { ok: true } : { ok: false, detail: `Hostname actuel : « ${d.running.hostname} ». Commande : hostname ${expected}` };
     },
   };
@@ -64,7 +64,7 @@ export function savedCheck(ids: string[]): LabCheck {
       for (const id of ids) {
         const d = dev(net, id);
         if (!d) return missing(id);
-        if (isHost(d)) continue;
+        if (!hasConfig(d)) continue;
         if (!isSaved(d)) return { ok: false, detail: `${id} : la running-config diffère de la startup-config. Commande : copy running-config startup-config` };
       }
       return { ok: true };
@@ -85,7 +85,7 @@ export function isolationCheck(label: string, groups: string[][]): LabCheck {
         for (const from of g) {
           const d = dev(net, from);
           if (!d) return missing(from);
-          const port = d.ports[0];
+          const port = isHost(d) ? hostNic(d) : d.ports[0];
           if (!port) continue;
           const reached = new Set(sendFrame(topo, { device: d.id, iface: port.name }, { srcMac: port.mac, dstMac: BROADCAST }).map((r) => r.device));
           for (const other of groups.flat()) {

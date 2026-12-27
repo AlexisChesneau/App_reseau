@@ -4,6 +4,8 @@ import { macFromCounter } from './ip';
 import { isSubif, isSvi, parentPort, sviVlan } from './vlan';
 import { FW_PORTS, fwFactory } from './fw';
 import type {
+  ApDevice,
+  ApWifi,
   Device,
   FirewallDevice,
   DeviceKind,
@@ -17,7 +19,7 @@ import type {
   ServerServices,
   SwitchDevice,
 } from './types';
-import { isHost } from './types';
+import { hasConfig, isHost, isRadio, WIFI_IF } from './types';
 
 export const ROUTER_PORTS = ['GigabitEthernet0/0', 'GigabitEthernet0/1', 'GigabitEthernet0/2'];
 export const SWITCH_PORTS = [
@@ -26,6 +28,8 @@ export const SWITCH_PORTS = [
   'GigabitEthernet0/2',
 ];
 export const LAPTOP_PORT = 'Ethernet';
+/** Port Ethernet d'un point d'accès (comme sur un point d'accès Cisco autonome). */
+export const AP_PORT = 'GigabitEthernet0';
 export const SVI_VLAN1 = 'Vlan1';
 
 export const DEFAULT_HOSTNAME: Record<'router' | 'switch', string> = {
@@ -40,9 +44,10 @@ export const KIND_LABEL: Record<DeviceKind, string> = {
   pc: 'Poste fixe',
   server: 'Serveur',
   firewall: 'Pare-feu',
+  ap: 'Point d\'accès',
 };
 
-const LABEL_PREFIX: Record<DeviceKind, string> = { router: 'R', switch: 'SW', laptop: 'PC', pc: 'PC', server: 'SRV', firewall: 'FW' };
+const LABEL_PREFIX: Record<DeviceKind, string> = { router: 'R', switch: 'SW', laptop: 'PC', pc: 'PC', server: 'SRV', firewall: 'FW', ap: 'AP' };
 
 export function emptyNetwork(): Network {
   return { format: 'atelier-reseau', version: 1, devices: {}, links: {}, counters: { id: 0, mac: 0 } };
@@ -102,16 +107,36 @@ export function createDevice(
       running: fwFactory(), startup: null,
     };
     dev = f;
+  } else if (kind === 'ap') {
+    const a: ApDevice = { id, kind, label, x, y, ports: mkPorts([AP_PORT]), arp: [], wifi: defaultApWifi() };
+    dev = a;
   } else {
     const l: LaptopDevice = {
       id, kind, label, x, y, ports: mkPorts([LAPTOP_PORT]), arp: [],
       ipConfig: { mode: 'static', ip: '', mask: '', gateway: '' },
     };
     if (kind === 'server') l.services = defaultServices(label);
+    if (kind === 'laptop') l.wifi = { mac: nextMac(net), on: false, ssid: '', key: '' };
     dev = l;
   }
   net.devices[id] = dev;
   return dev;
+}
+
+/** Point d'accès d'usine : aucun SSID diffusé (rien d'imposé), WPA2 proposé, VLAN 1 (sans étiquette). */
+export function defaultApWifi(): ApWifi {
+  return { ssid: '', security: 'wpa2', key: '', vlan: 1 };
+}
+
+/** Carte Wi-Fi d'un laptop créé avant l'arrivée du Wi-Fi (fichier ancien) : nouvelle adresse MAC. */
+export function ensureWifi(net: Network, d: LaptopDevice): void {
+  if (d.kind === 'laptop' && !d.wifi) d.wifi = { mac: nextMac(net), on: false, ssid: '', key: '' };
+}
+
+/** Carte réseau active d'un poste : Wi-Fi si le laptop l'utilise, sinon sa carte Ethernet. */
+export function hostNic(d: LaptopDevice): Port {
+  if (d.kind === 'laptop' && d.wifi?.on) return { name: WIFI_IF, mac: d.wifi.mac };
+  return d.ports[0]!;
 }
 
 /** Services d'usine d'un serveur : le site web est actif (page d'accueil), DHCP et DNS sont éteints et vides. */
@@ -128,7 +153,8 @@ export function shortIf(name: string): string {
   return name
     .replace(/^GigabitEthernet/, 'Gi')
     .replace(/^FastEthernet/, 'Fa')
-    .replace(/^Ethernet$/, 'Eth');
+    .replace(/^Ethernet$/, 'Eth')
+    .replace(/^Radio:.*$/, 'radio');
 }
 
 /** Configuration d'usine de tout équipement configurable. */
@@ -137,12 +163,12 @@ export function factoryOf(kind: 'router' | 'switch' | 'firewall'): IosConfig {
 }
 
 export function hostnameOf(d: Device): string {
-  return isHost(d) ? d.label : d.running.hostname;
+  return hasConfig(d) ? d.running.hostname : d.label;
 }
 
 /** Nom lisible pour les diagnostics : "R1" ou "R1 (hostname Router)" */
 export function displayName(d: Device): string {
-  if (isHost(d)) return d.label;
+  if (!hasConfig(d)) return d.label;
   return d.running.hostname === d.label ? d.label : `${d.label} (hostname ${d.running.hostname})`;
 }
 
@@ -153,6 +179,8 @@ export function ifConfig(d: IosDevice, iface: string): IfConfig | undefined {
 /** MAC d'une interface : celle du port, du port parent (sous-interface) ou du switch (SVI). */
 export function portMac(d: Device, iface: string): string | undefined {
   if (d.kind === 'switch' && isSvi(iface)) return d.baseMac;
+  if (isHost(d) && iface === WIFI_IF) return d.wifi?.mac;
+  if (d.kind === 'ap' && isRadio(iface)) return undefined;
   return d.ports.find((p) => p.name === parentPort(iface))?.mac;
 }
 

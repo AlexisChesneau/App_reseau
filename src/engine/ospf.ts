@@ -6,7 +6,7 @@ import { ipToInt, maskToPrefix, networkOf } from './ip';
 import { BROADCAST, sendFrame } from './l2';
 import { ifState, ipInterfacesRaw, type Topo } from './network';
 import type { IosDevice, Network, RouterDevice } from './types';
-import { isHost } from './types';
+import { hasConfig } from './types';
 
 /** Coût OSPF d'une interface (bande passante de référence 100 Mbit/s : Fast et Gigabit = 1). */
 export const OSPF_COST = 1;
@@ -89,7 +89,7 @@ export function ospfRouterId(topo: Topo, r: IosDevice): string | undefined {
 const cache = new WeakMap<Network, { sig: string; state: OspfState }>();
 
 function signature(topo: Topo): string {
-  const devs = Object.values(topo.net.devices).map((d) => (isHost(d) ? d.id : [d.id, d.running, d.kind === 'switch' ? d.vlans : 0]));
+  const devs = Object.values(topo.net.devices).map((d) => (!hasConfig(d) ? d.id : [d.id, d.running, d.kind === 'switch' ? d.vlans : 0]));
   const links = [...topo.links].map(([id, s]) => `${id}:${s.up}:${s.blocked}:${s.vlans?.join('.') ?? ''}`);
   return JSON.stringify([devs, links, Object.values(topo.net.links)]);
 }

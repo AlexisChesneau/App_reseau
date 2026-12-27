@@ -1,7 +1,7 @@
 // Couche 3 : interfaces IP, table de routage, ARP et acheminement des paquets.
 
 import { entryLine, evalAcl, flowText } from './acl';
-import { shortIf } from './devices';
+import { hostNic, shortIf } from './devices';
 import { fwAliasOn, fwIngress, fwLookup, fwRoutes } from './fw';
 import { ipToInt, maskToPrefix, networkOf, sameSubnet } from './ip';
 import { BROADCAST, explainL2, physicalPath, sendFrame } from './l2';
@@ -9,7 +9,8 @@ import { ifState, ipInterfacesRaw, linkAt, type Topo } from './network';
 import { hasNat, natAliasOn, natInbound, natOutbound, natRole, packetFlow } from './nat';
 import { computeOspf } from './ospf';
 import type { Device, Diagnostic, FirewallDevice, IosDevice, RouterDevice, StaticRoute } from './types';
-import { isHost, hostWord } from './types';
+import { isHost, hostWord, WIFI_IF } from './types';
+import { wifiStatus } from './wifi';
 import { isSubif, isSvi, subifsOf } from './vlan';
 
 export interface IpIf {
@@ -178,6 +179,8 @@ export function travel(topo: Topo, originId: string, original: Packet): Travel {
   // On travaille sur une copie : la NAT peut réécrire les adresses en chemin.
   const pkt = copy(original);
   for (let guard = 0; cur && guard < 520; guard++) {
+    // Un point d'accès est un pont de niveau 2 : il n'a pas d'adresse IP et ne traite pas les paquets.
+    if (cur.kind === 'ap') return drop(cur, ingress ?? cur.ports[0]!.name, `${cur.label} est un point d'accès (pont Wi-Fi ↔ Ethernet) : il n'a pas d'adresse IP.`, 'Visez l\'adresse d\'un poste, d\'un serveur ou du routeur.');
     if (cur.kind === 'router' && ingress !== null) {
       const icfg = cur.running.interfaces[ingress];
       if (icfg?.aclIn) {
@@ -221,8 +224,12 @@ export function travel(topo: Topo, originId: string, original: Packet): Travel {
       const all = ipInterfacesRaw(cur);
       egress = upIpInterfaces(topo, cur)[0];
       if (isHost(cur)) {
-        const nic = cur.ports[0]?.name ?? 'Ethernet';
+        const nic = hostNic(cur).name;
         if (!all.length) return drop(cur, nic, `${name} n'a pas d'adresse IP.`, 'Configurez l\'adresse IP et le masque dans l\'onglet "Carte réseau".', 'general-failure');
+        if (nic === WIFI_IF && !linkAt(topo, cur.id, nic)) {
+          const w = wifiStatus(net, cur);
+          if (w.state !== 'ok' && w.state !== 'off') return drop(cur, nic, w.diag.reason, w.diag.hint, 'general-failure');
+        }
         if (!linkAt(topo, cur.id, nic)) return drop(cur, nic, `Le câble réseau de ${name} est débranché.`, `Reliez le ${hostWord(cur)} à un switch ou un routeur.`, 'general-failure');
         if (!egress) return drop(cur, nic, `La liaison de ${name} est inactive.`, 'Vérifiez que le port d\'en face est allumé (no shutdown).', 'general-failure');
         const gw = cur.ipConfig.gateway;

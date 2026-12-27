@@ -1,9 +1,10 @@
 // Export / import JSON du réseau, avec vérification de la structure.
 
-import { defaultServices, LAPTOP_PORT, ROUTER_PORTS, SWITCH_PORTS } from './devices';
+import { AP_PORT, defaultServices, ensureWifi, LAPTOP_PORT, ROUTER_PORTS, SWITCH_PORTS } from './devices';
 import { FW_PORTS } from './fw';
 import { isIpv4 } from './ip';
 import { VLAN_NORMAL_MAX } from './vlan';
+import { SSID_MAX } from './wifi';
 import type { Device, Network } from './types';
 
 export function exportNetwork(net: Network): string {
@@ -39,6 +40,8 @@ export function importNetwork(text: string): Network | string {
   // Fichiers de l'étape 1 : pas encore de base de VLAN sur les switchs.
   for (const d of Object.values(net.devices)) if (d.kind === 'switch') d.vlans ??= {};
   for (const d of Object.values(net.devices)) if (d.kind === 'server') d.services ??= defaultServices(d.label);
+  // Fichiers d'avant le Wi-Fi : le laptop reçoit sa carte Wi-Fi (désactivée, nouvelle adresse MAC).
+  for (const d of Object.values(net.devices)) if (d.kind === 'laptop') ensureWifi(net, d);
   return net;
 }
 
@@ -47,10 +50,16 @@ const HOST_KINDS = ['laptop', 'pc', 'server'];
 function checkDevice(id: string, d: unknown): string | null {
   if (!isObj(d) || d.id !== id || typeof d.label !== 'string') return `Équipement ${id} invalide.`;
   if (typeof d.x !== 'number' || typeof d.y !== 'number' || !Array.isArray(d.ports) || !Array.isArray(d.arp)) return `Équipement ${id} invalide.`;
-  const expected = d.kind === 'router' ? ROUTER_PORTS : d.kind === 'switch' ? SWITCH_PORTS : HOST_KINDS.includes(d.kind as string) ? [LAPTOP_PORT] : d.kind === 'firewall' ? FW_PORTS : null;
+  const expected = d.kind === 'router' ? ROUTER_PORTS : d.kind === 'switch' ? SWITCH_PORTS : HOST_KINDS.includes(d.kind as string) ? [LAPTOP_PORT] : d.kind === 'firewall' ? FW_PORTS : d.kind === 'ap' ? [AP_PORT] : null;
   if (!expected) return `Type d'équipement inconnu : ${String(d.kind)}.`;
   const names = (d.ports as unknown[]).map((p) => (isObj(p) ? p.name : null));
   if (names.join() !== expected.join()) return `Ports inattendus sur ${d.label}.`;
+  if (d.kind === 'ap') {
+    const w = d.wifi;
+    if (!isObj(w) || typeof w.ssid !== 'string' || w.ssid.length > SSID_MAX || (w.security !== 'open' && w.security !== 'wpa2') || typeof w.key !== 'string'
+      || typeof w.vlan !== 'number' || !Number.isInteger(w.vlan) || w.vlan < 1 || w.vlan > 4094) return `Réglages Wi-Fi invalides sur ${d.label}.`;
+    return null;
+  }
   if (HOST_KINDS.includes(d.kind as string)) {
     const c = d.ipConfig;
     if (!isObj(c) || (c.mode !== 'static' && c.mode !== 'dhcp')) return `Configuration IP invalide sur ${d.label}.`;
@@ -70,6 +79,10 @@ function checkDevice(id: string, d: unknown): string | null {
       for (const r of v.dns.records as unknown[]) {
         if (!isObj(r) || typeof r.name !== 'string' || typeof r.ip !== 'string' || !isIpv4(r.ip)) return `Enregistrement DNS invalide sur ${d.label}.`;
       }
+    }
+    if (d.wifi !== undefined) {
+      const w = d.wifi;
+      if (d.kind !== 'laptop' || !isObj(w) || typeof w.mac !== 'string' || typeof w.on !== 'boolean' || typeof w.ssid !== 'string' || typeof w.key !== 'string') return `Carte Wi-Fi invalide sur ${d.label}.`;
     }
     if (d.state !== undefined && !isObj(d.state)) return `État invalide sur ${d.label}.`;
   } else {

@@ -2,7 +2,7 @@
 
 import {
   addLink, createDevice, echo, emptyNetwork, renewLaptop, routingTable, analyze, saveConfig, sameSubnet, shortIf, sshConnect, vtyOf,
-  type IosDevice, type LaptopDevice, type Network, type SwitchDevice, isHost } from '../engine';
+  type IosDevice, type LaptopDevice, type Network, type SwitchDevice, hasConfig, isHost } from '../engine';
 import { cloneNet, customCheck, dev, pingCheck, savedCheck } from './checks';
 import { solvedAgencesStatic } from './routing';
 import type { AddressRow, CheckResult, Lab, LabCheck } from './types';
@@ -88,7 +88,7 @@ export const dhcpLab: Lab = {
     dhcpCheck('PC3', '192.168.30.0', '192.168.10.1', 'via le relais de R2'),
     customCheck('R2 n\'est pas serveur DHCP (il relaie vers R1)', (net) => {
       const r2 = dev(net, 'R2');
-      if (!r2 || isHost(r2)) return missing('R2');
+      if (!r2 || !hasConfig(r2)) return missing('R2');
       if (Object.keys(r2.running.dhcpPools ?? {}).length) return { ok: false, detail: 'R2 a un pool DHCP : supprimez-le (no ip dhcp pool <nom>) et utilisez ip helper-address 10.0.0.1 sur G0/0.' };
       const relay = Object.values(r2.running.interfaces).some((i) => i.helpers?.length);
       return relay ? { ok: true } : { ok: false, detail: 'Aucune interface de R2 n\'a ip helper-address.' };
@@ -139,12 +139,12 @@ function sshTo(net: Network, from: string, ip: string) {
 const sshChecks = (): LabCheck[] => [
   customCheck('R1 : enable secret configuré', (net) => {
     const r1 = dev(net, 'R1');
-    if (!r1 || isHost(r1)) return missing('R1');
+    if (!r1 || !hasConfig(r1)) return missing('R1');
     return r1.running.enableSecret ? { ok: true } : { ok: false, detail: 'enable secret <mot de passe> en mode config.' };
   }),
   customCheck('R1 : SSH seulement (pas de Telnet), avec des comptes locaux', (net) => {
     const r1 = dev(net, 'R1');
-    if (!r1 || isHost(r1)) return missing('R1');
+    if (!r1 || !hasConfig(r1)) return missing('R1');
     const vty = vtyOf(r1);
     if (!r1.running.rsaBits) return { ok: false, detail: 'Pas de clés RSA : ip domain-name <domaine>, puis crypto key generate rsa (1024).' };
     if (vty.login !== 'local') return { ok: false, detail: 'line vty 0 4, puis login local.' };
@@ -284,7 +284,7 @@ export const natLab: Lab = {
   checks: () => [
     customCheck('Le FAI n\'a aucune route vers les réseaux privés', (net) => {
       const fai = dev(net, 'FAI');
-      if (!fai || isHost(fai)) return missing('FAI');
+      if (!fai || !hasConfig(fai)) return missing('FAI');
       const priv = routingTable(analyze(net), fai).find((r) => r.type !== 'C' && sameSubnet(r.network, '192.168.0.0', '255.255.0.0'));
       return priv ? { ok: false, detail: `Le FAI a une route vers ${priv.network} : supprimez-la, c'est la NAT de R1 qui doit faire le travail.` } : { ok: true };
     }),

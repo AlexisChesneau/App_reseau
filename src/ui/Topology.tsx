@@ -1,7 +1,7 @@
 // Schéma du réseau en SVG : déplacer (glisser), toucher (ouvrir), déplacer la vue, zoomer.
 
 import { useEffect, useRef, useState } from 'react';
-import { analyze, shortIf, type Network } from '../engine';
+import { analyze, shortIf, wifiLinksOf, type Network } from '../engine';
 import { DeviceGlyph } from './icons';
 
 export interface View {
@@ -221,6 +221,13 @@ export function Topology(p: Props) {
             )}
           </g>
         );
+      })}
+      {wifiLinksOf(topo).map((l) => {
+        // Connexion Wi-Fi : trait pointillé entre le laptop et son point d'accès (pas un câble).
+        const da = p.net.devices[l.a.device];
+        const db = p.net.devices[l.b.device];
+        if (!da || !db) return null;
+        return <line key={l.id} data-wifi={l.a.device} className="wifi-link" x1={da.x} y1={da.y} x2={db.x} y2={db.y} />;
       })}
       {devices.map((d) => (
         <g

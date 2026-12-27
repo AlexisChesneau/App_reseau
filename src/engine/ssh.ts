@@ -37,6 +37,7 @@ export function sshConnect(net: Network, fromId: string, dst: string): SshAttemp
   if (go.type === 'dropped') return { status: go.local === 'general-failure' ? 'general-failure' : 'timeout', diag: go.diag, direction: 'aller' };
   if (go.type === 'icmp') return { status: 'timeout', diag: go.diag, direction: 'aller' };
   const d = go.device;
+  if (d.kind === 'ap') return { status: 'refused', diag: { device: d.label, reason: `${d.label} est un point d'accès : il n'a pas d'adresse IP ni de serveur SSH.`, hint: 'Configurez-le en le touchant sur le schéma.' } };
   if (isHost(d) || d.kind === 'firewall') {
     return {
       status: 'refused',
