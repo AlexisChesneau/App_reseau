@@ -6,6 +6,7 @@ import { LabSheet } from './LabSheet';
 import { AboutSheet, AddSheet, LabsSheet, LinkSheet, MenuSheet } from './MenuSheets';
 import { PortPicker } from './PortPicker';
 import { Icon } from './icons';
+import { Toast } from './Sheet';
 import { store } from './store';
 import { Topology, type View } from './Topology';
 
@@ -178,7 +179,7 @@ export function App() {
         <PortPicker deviceId={linkMode.picking} step={linkMode.a ? 2 : 1} onPick={onPickPort} onClose={() => setLinkMode({ a: linkMode.a })} />
       )}
       {openDev && <DeviceScreen id={openDev} version={version} onClose={() => setOpenDev(null)} />}
-      {store.toast && <div className="toast" key={store.toast.id}>{store.toast.text}</div>}
+      {!openDev && <Toast />}
     </div>
   );
 }

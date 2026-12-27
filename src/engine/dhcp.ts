@@ -313,6 +313,16 @@ function noServerHere(r: RouterDevice, iface: string, ip: string, mask: string):
   const detail = pools.length
     ? ` Ses pools ne couvrent pas ce réseau : ${pools.map(([n, p]) => (p.network && p.mask ? `${n} = ${fmtNet(p.network, p.mask)}` : `${n} sans commande network`)).join(', ')}.`
     : '';
+  // Erreur classique : le relais est configuré, mais sur une autre interface (souvent celle du côté du serveur).
+  const elsewhere = Object.entries(r.running.interfaces).filter(([n, c]) => n !== iface && c.helpers?.length);
+  if (elsewhere.length) {
+    const [n, c] = elsewhere[0]!;
+    return {
+      device: r.label, iface,
+      reason: `${r.label} reçoit la demande DHCP sur ${shortIf(iface)} (${net}), mais n'a pas de ip helper-address sur cette interface : il est configuré sur ${shortIf(n)}. Le relais se configure sur l'interface où arrivent les demandes des clients, pas du côté du serveur.${detail}`,
+      hint: `Sur ${r.label} : interface ${shortIf(iface)}, puis ip helper-address ${c.helpers![0]} (et no ip helper-address ${c.helpers![0]} sur ${shortIf(n)} s'il n'y a pas de clients de ce côté).`,
+    };
+  }
   return {
     device: r.label, iface,
     reason: `${r.label} reçoit la demande DHCP sur ${shortIf(iface)} (${net}), mais n'a ni pool DHCP pour ce réseau, ni ip helper-address.${detail}`,

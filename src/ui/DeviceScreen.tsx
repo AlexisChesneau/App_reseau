@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import { KIND_LABEL, isApipa, isHost, isHostAddress, isIpv4, isValidMask, sameSubnet, type DhcpResult, type LaptopDevice } from '../engine';
 import { Icon } from './icons';
-import { Confirm, KindIcon, Sheet } from './Sheet';
+import { Confirm, KindIcon, Sheet, Toast } from './Sheet';
 import { BrowserView, IP_INPUT, MASKS, ServicesForm, ipText } from './HostTabs';
 import { TerminalView } from './TerminalView';
 import { store } from './store';
@@ -19,7 +19,12 @@ export function DeviceScreen({ id, version, onClose }: Props) {
   const [tab, setTab] = useState<'term' | 'nic' | 'app'>('term');
   const [menu, setMenu] = useState(false);
   const [dialog, setDialog] = useState<null | 'rename' | 'delete' | 'reboot'>(null);
-  const [wrap, setWrap] = useState(false);
+  // Retour à la ligne : activé par défaut sur petit écran ; le choix fait avec le bouton est mémorisé.
+  const [wrap, setWrapState] = useState(() => {
+    const saved = localStorage.getItem('termWrap');
+    return saved ? saved === '1' : window.matchMedia('(max-width: 600px)').matches;
+  });
+  const setWrap = (w: boolean) => { localStorage.setItem('termWrap', w ? '1' : '0'); setWrapState(w); };
   const [font, setFont] = useState(() => Number(localStorage.getItem('termFont')) || 12.5);
   const nextFont = () => {
     const sizes = [12.5, 11, 14];
@@ -37,7 +42,7 @@ export function DeviceScreen({ id, version, onClose }: Props) {
         <KindIcon kind={d.kind} size={36} />
         <div className="name">{d.label}<small>{sub}</small></div>
         <button className="iconbtn txt" onClick={nextFont} aria-label="Taille du texte" title="Taille du texte">Aa</button>
-        <button className={`iconbtn${wrap ? ' on' : ''}`} onClick={() => setWrap(!wrap)} aria-label="Retour à la ligne" title="Retour à la ligne"><Icon name="wrap" /></button>
+        <button className={`iconbtn${wrap ? ' on' : ''}`} onClick={() => setWrap(!wrap)} aria-label="Retour à la ligne" aria-pressed={wrap} title={wrap ? 'Retour à la ligne activé' : 'Retour à la ligne désactivé'}><Icon name="wrap" /></button>
         <button className="iconbtn" onClick={() => setMenu(true)} aria-label="Actions"><Icon name="more" size={26} /></button>
       </div>
       {isHost(d) && (
@@ -47,6 +52,7 @@ export function DeviceScreen({ id, version, onClose }: Props) {
           <button className={`tab${tab === 'app' ? ' on' : ''}`} onClick={() => setTab('app')}>{d.kind === 'server' ? 'Services' : 'Navigateur'}</button>
         </div>
       )}
+      <Toast inline />
       {isHost(d) && tab === 'nic' ? <NicForm dev={d} />
         : isHost(d) && tab === 'app' ? (d.kind === 'server' ? <ServicesForm key={id} dev={d} /> : <BrowserView key={id} dev={d} />)
           : <TerminalView key={id} deviceId={id} version={version} wrap={wrap} font={font} />}
@@ -112,7 +118,8 @@ function NicForm({ dev }: { dev: LaptopDevice }) {
   };
 
   if (mode === 'dhcp') {
-    const c = store.net.devices[dev.id]?.kind === 'laptop' ? (store.net.devices[dev.id] as LaptopDevice).ipConfig : dev.ipConfig;
+    const cur = store.net.devices[dev.id];
+    const c = cur && isHost(cur) ? cur.ipConfig : dev.ipConfig;
     return (
       <div className="nic">
         <div className="radio">

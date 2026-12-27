@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import type { DeviceKind } from '../engine';
 import { DeviceGlyph, Icon } from './icons';
+import { store } from './store';
 
 export function Sheet({ title, onClose, children }: { title: ReactNode; onClose: () => void; children: ReactNode }) {
   return (
@@ -37,4 +38,10 @@ export function Confirm({ title, text, ok, danger, onOk, onClose }: {
       </div>
     </Sheet>
   );
+}
+
+/** Message temporaire (voir styles : il ne recouvre jamais un bouton). */
+export function Toast({ inline }: { inline?: boolean }) {
+  if (!store.toast) return null;
+  return <div className={`toast${inline ? ' inline' : ''}`} role="status" key={store.toast.id}><span>{store.toast.text}</span></div>;
 }
