@@ -50,6 +50,8 @@ const term = async (cmd: string) => {
   const input = page.getByLabel('Commande', { exact: true });
   await input.fill(cmd);
   await input.press('Enter');
+  // Ping / traceroute s'affichent au rythme réel : on attend la fin, comme un utilisateur.
+  await page.waitForFunction(() => !document.querySelector('.term[data-busy]'), null, { timeout: 60000 });
 };
 const termText = () => page.locator('.term-out').innerText();
 
@@ -144,8 +146,25 @@ try {
   await tapText(page, 'Appliquer');
   await shot('06-laptop-carte-reseau');
   await tapText(page, 'Terminal');
-  await term('ping 192.168.10.1');
+  // Le ping n'est pas instantané : une réponse par seconde, comme sous Windows.
+  {
+    const input = page.getByLabel('Commande', { exact: true });
+    await input.fill('ping 192.168.10.1');
+    await input.press('Enter');
+    await page.waitForTimeout(400);
+    const early = await termText();
+    const replies = (t: string) => t.split('Réponse de 192.168.10.1').length - 1;
+    const busy = await page.locator('.term[data-busy]').count();
+    const promptHidden = (await page.locator('.prompt').innerText()).trim() === '';
+    check('Ping progressif : après 0,4 s, une seule réponse et ping en cours', busy === 1 && replies(early) === 1 && !early.includes('Statistiques'), `réponses=${replies(early)}`);
+    check('Ping progressif : invite masquée pendant le ping', promptHidden);
+    await shot('06b-ping-en-cours');
+    await page.waitForTimeout(1200);
+    check('Ping progressif : 2e réponse une seconde plus tard', replies(await termText()) === 2);
+    await page.waitForFunction(() => !document.querySelector('.term[data-busy]'), null, { timeout: 10000 });
+  }
   const t2 = await termText();
+  check('Ping progressif : 4 réponses puis statistiques à la fin', t2.split('Réponse de 192.168.10.1').length - 1 === 4 && t2.includes('Statistiques Ping'));
   check('Laptop : ping de la passerelle réussi', t2.includes('Réponse de 192.168.10.1 : octets=32'));
   await term('ping 192.168.10.12');
   const t3 = await termText();

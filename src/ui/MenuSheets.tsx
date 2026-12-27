@@ -174,6 +174,7 @@ export function AboutSheet({ onClose }: { onClose: () => void }) {
         <li>show running-config / startup-config / ip interface brief / arp / mac address-table</li>
         <li>copy running-config startup-config, write memory, reload</li>
         <li>ping et traceroute (IOS), ipconfig, ping, tracert, arp -a (laptop)</li>
+        <li>ping et traceroute s'affichent au rythme réel (une réponse par seconde sur le laptop, « . » = 2 s d'attente sur IOS) ; ^C affiche tout de suite la fin du résultat</li>
         <li>ARP, commutation avec apprentissage MAC, routage entre réseaux connectés, TTL</li>
       </ul>
       <h3>Étape 2 : VLAN</h3>

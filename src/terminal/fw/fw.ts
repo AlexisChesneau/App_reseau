@@ -9,7 +9,7 @@ import {
 } from '../../engine';
 import { diagLines } from '../diag';
 import { add, complete, help, parse, root, tokenize, type Args, type Node, type Step } from '../parser';
-import { err, note, out, type OutLine, type Terminal } from '../types';
+import { err, marksLine, note, out, type OutLine, type Terminal } from '../types';
 
 type Mode = 'user' | 'priv' | 'config' | 'config-if' | 'config-network-object';
 
@@ -500,7 +500,8 @@ const cmdPing: Run = (c, a) => {
   }
   const r = ping(c.net, c.dev.id, a.target!, 5, true);
   const marks = r.results.map((x) => (x.status === 'ok' ? '!' : x.status === 'unreachable' ? 'U' : '?')).join('');
-  print(c, 'Type escape sequence to abort.', `Sending 5, 100-byte ICMP Echos to ${a.target}, timeout is 2 seconds:`, marks.replace(/\?/g, '.'));
+  print(c, 'Type escape sequence to abort.', `Sending 5, 100-byte ICMP Echos to ${a.target}, timeout is 2 seconds:`);
+  c.lines.push(marksLine(marks.replace(/\?/g, '.')));
   if (r.success) print(c, `Success rate is ${Math.round((r.success / 5) * 100)} percent (${r.success}/5), round-trip min/avg/max = 1/1/1 ms`);
   else print(c, 'Success rate is 0 percent (0/5)');
   c.lines.push(...diagLines(r.results));

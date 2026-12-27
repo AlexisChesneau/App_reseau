@@ -7,7 +7,7 @@ import {
 import { diagBlock, diagLines } from '../diag';
 import { IosTerminal } from '../ios/ios';
 import { trimTrace } from '../trace';
-import { err, note, out, type OutLine, type Terminal } from '../types';
+import { err, note, out, TIMING, type OutLine, type Terminal } from '../types';
 
 const COMMANDS: [string, string][] = [
   ['arp', 'arp -a : affiche la table ARP'],
@@ -281,7 +281,10 @@ export class LaptopTerminal implements Terminal {
     const lines: OutLine[] = [out(''), out(`Envoi d'une requête 'Ping'  ${target} avec 32 octets de données :`)];
     let received = 0;
     const times: number[] = [];
-    for (const x of r.results) {
+    // Affichage progressif comme sous Windows : une requête par seconde ; une requête
+    // sans réponse n'apparaît qu'après le délai d'attente (4 s).
+    r.results.forEach((x, i) => {
+      const before = lines.length;
       switch (x.status) {
         case 'ok':
           received++;
@@ -306,7 +309,11 @@ export class LaptopTerminal implements Terminal {
         default:
           lines.push(out('Délai d\'attente de la demande dépassé.'));
       }
-    }
+      const reply = x.status === 'ok' ? Math.max(1, x.hops) : x.status === 'timeout' ? TIMING.winTimeout
+        : x.status === 'local-unreachable' ? TIMING.winArpFail : x.status === 'general-failure' ? 0 : 20;
+      const l = lines[before];
+      if (l) l.wait = (i > 0 ? TIMING.winInterval : 0) + reply;
+    });
     const lost = count - received;
     lines.push(out(''), out(`Statistiques Ping pour ${target}:`));
     lines.push(out(`    Paquets : envoyés = ${count}, reçus = ${received}, perdus = ${lost} (perte ${Math.round((lost / count) * 100)}%),`));
@@ -335,13 +342,19 @@ export class LaptopTerminal implements Terminal {
     for (const h of hops) {
       const gf = h.probes.find((p) => p.status === 'general-failure' || p.status === 'local-unreachable');
       if (gf) {
-        lines.push(out(gf.status === 'general-failure' ? 'Échec de la transmission. Défaillance générale.' : `  ${String(h.ttl).padStart(2)}  ${gf.from ?? this.dev.ipConfig.ip}  rapports : Impossible de joindre l'hôte de destination.`));
+        const l = out(gf.status === 'general-failure' ? 'Échec de la transmission. Défaillance générale.' : `  ${String(h.ttl).padStart(2)}  ${gf.from ?? this.dev.ipConfig.ip}  rapports : Impossible de joindre l'hôte de destination.`);
+        l.wait = gf.status === 'general-failure' ? 0 : TIMING.winArpFail;
+        lines.push(l);
         break;
       }
       const from = h.probes.find((p) => p.from)?.from;
       const unreach = h.probes.some((p) => p.status === 'unreachable');
       const tail = from ? (unreach ? `${from} rapports : Impossible de joindre le réseau de destination.` : from) : 'Délai d\'attente de la demande dépassé.';
-      lines.push(out(`  ${String(h.ttl).padStart(2)}  ${h.probes.map(cell).join('')}${tail}`));
+      const cells = h.probes.map(cell);
+      const l = out(`  ${String(h.ttl).padStart(2)}  ${cells.join('')}${tail}`);
+      // Comme sous Windows : chaque sonde s'affiche à son retour, « * » après 4 s d'attente.
+      l.steps = [...cells.map((c): [number, number] => [c.length, c.includes('*') ? TIMING.winTimeout : 80]), [tail.length, 0]];
+      lines.push(l);
     }
     if (cut) lines.push(note(`Arrêt après ${hops.length} sauts : les sauts suivants (jusqu'à 30) ne répondraient pas non plus.`));
     lines.push(out(''), out('Itinéraire déterminé.'));

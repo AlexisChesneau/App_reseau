@@ -39,6 +39,8 @@ export class Store {
   private undoStack: UndoOp[] = [];
   private terms = new Map<string, Terminal>();
   private scroll = new Map<string, OutLine[]>();
+  /** Affichages progressifs en cours (ping, traceroute), par terminal. */
+  private plays = new Map<string, { events: Array<{ delay: number; apply: () => void }>; timer?: ReturnType<typeof setTimeout> }>();
   private listeners = new Set<() => void>();
   private saveTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -116,6 +118,7 @@ export class Store {
     this.undoStack = [];
     this.terms.clear();
     this.scroll.clear();
+    this.stopPlays();
     settle(ws.net);
   }
 
@@ -199,6 +202,7 @@ export class Store {
     removeDevice(this.net, id);
     this.terms.delete(id);
     this.scroll.delete(id);
+    this.stopPlays(id);
   }
 
   /** Déplacement en direct (sans sauvegarde à chaque image). */
@@ -240,6 +244,7 @@ export class Store {
       removed = removeDevice(this.net, id);
       this.terms.delete(id);
       this.scroll.delete(id);
+      this.stopPlays(id);
     }, {
       label: 'suppression',
       undo: () => {
@@ -331,13 +336,74 @@ export class Store {
     if (notify) this.bump(false);
   }
 
-  /** Exécute une action terminal ; les commandes peuvent modifier le réseau. */
+  /** Exécute une action terminal ; les commandes peuvent modifier le réseau.
+   *  Le résultat est calculé tout de suite, mais les lignes « wait » / « steps »
+   *  (ping, traceroute) s'affichent au rythme d'un vrai équipement. */
   runTerminal(id: string, fn: (t: Terminal) => OutLine[]) {
     const t = this.terminal(id);
     if (!t) return;
+    this.skipPlay(id);
     const lines = fn(t);
-    this.append(id, lines, false);
+    this.play(id, lines);
     this.bump();
+  }
+
+  // --- Affichage progressif -------------------------------------------------------
+
+  /** Un affichage progressif est en cours sur ce terminal. */
+  busy(id: string): boolean {
+    return this.plays.has(id);
+  }
+
+  private play(id: string, lines: OutLine[]) {
+    const events: Array<{ delay: number; apply: () => void }> = [];
+    for (const l of lines) {
+      const steps = l.steps ?? [];
+      const hidden = steps.reduce((s, [n]) => s + n, 0);
+      const shown: OutLine = { text: l.text.slice(0, l.text.length - hidden), kind: l.kind };
+      let at = shown.text.length;
+      events.push({ delay: l.wait ?? 0, apply: () => this.append(id, [shown], false) });
+      for (const [n, delay] of steps) {
+        const end = (at += n);
+        events.push({ delay, apply: () => { shown.text = l.text.slice(0, end); } });
+      }
+    }
+    const p = { events } as { events: typeof events; timer?: ReturnType<typeof setTimeout> };
+    this.plays.set(id, p);
+    this.advance(id, true);
+  }
+
+  /** Applique les évènements dont l'attente est écoulée, puis programme le suivant. */
+  private advance(id: string, first = false) {
+    const p = this.plays.get(id);
+    if (!p) return;
+    p.timer = undefined;
+    let ev = p.events[0];
+    if (ev && !first) { ev.apply(); p.events.shift(); ev = p.events[0]; }
+    while (ev && ev.delay <= 0) { ev.apply(); p.events.shift(); ev = p.events[0]; }
+    if (!ev) this.plays.delete(id);
+    else p.timer = setTimeout(() => this.advance(id), ev.delay);
+    if (!first) this.bump(false);
+  }
+
+  /** Abandonne l'affichage en cours (équipement supprimé, autre réseau ouvert). */
+  private stopPlays(id?: string) {
+    for (const [k, p] of this.plays) {
+      if (id !== undefined && k !== id) continue;
+      if (p.timer) clearTimeout(p.timer);
+      this.plays.delete(k);
+    }
+  }
+
+  /** Ctrl+C pendant un ping : on affiche tout de suite la suite du résultat. */
+  skipPlay(id: string): boolean {
+    const p = this.plays.get(id);
+    if (!p) return false;
+    if (p.timer) clearTimeout(p.timer);
+    for (const ev of p.events) ev.apply();
+    this.plays.delete(id);
+    this.bump(false);
+    return true;
   }
 }
 

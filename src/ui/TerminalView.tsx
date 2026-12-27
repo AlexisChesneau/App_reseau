@@ -36,6 +36,7 @@ export function TerminalView({ deviceId, version, wrap, font }: Props) {
   }, [version, lines.length]);
 
   if (!term) return null;
+  const busy = store.busy(deviceId);
 
   const focus = () => inRef.current?.focus({ preventScroll: true });
 
@@ -83,6 +84,8 @@ export function TerminalView({ deviceId, version, wrap, font }: Props) {
   };
 
   const ctrl = (k: 'z' | 'c') => {
+    // Ctrl+C pendant un ping : affiche tout de suite la fin du résultat.
+    if (k === 'c' && store.skipPlay(deviceId)) return;
     const v = value;
     setValue('');
     histIdx.current = null;
@@ -115,14 +118,14 @@ export function TerminalView({ deviceId, version, wrap, font }: Props) {
   });
 
   return (
-    <div className="term">
+    <div className="term" data-busy={busy ? 'oui' : undefined}>
       <div ref={outRef} className={`term-out${wrap ? ' wrap' : ''}`} style={{ '--term-font': `${font}px` } as React.CSSProperties} onClick={() => { if (!window.getSelection()?.toString()) focus(); }}>
         {lines.map((l, i) => (
           <div key={i} className={`l ${l.kind}`}>{l.text}</div>
         ))}
       </div>
       <div className="term-in">
-        <span className="prompt">{term.prompt()}</span>
+        <span className="prompt">{busy ? '' : term.prompt()}</span>
         <input
           ref={inRef}
           type={term.secret?.() ? 'password' : 'text'}

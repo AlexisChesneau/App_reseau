@@ -10,7 +10,7 @@ import {
 import { diagLines } from '../diag';
 import { trimTrace } from '../trace';
 import { add, complete, help, parse, root, tokenize, type Step } from '../parser';
-import { err, out, type OutLine, type Terminal } from '../types';
+import { err, marksLine, out, TIMING, type OutLine, type Terminal } from '../types';
 import {
   ROUTER_IF, SUB_MODES, cached, choiceP, fail, ipP, kw, lineP, print, tell, todo, todoRest, vlanIdP, vlanListP, wordP,
   type Ctx, type IosMode, type Kind, type Run, type Session, type Tree, type VtyInfo,
@@ -701,7 +701,8 @@ const cmdPing: Run = (c, a) => {
   }
   const r = ping(c.net, c.dev.id, ip, 5);
   const marks = r.results.map((x) => (x.status === 'ok' ? '!' : x.status === 'unreachable' ? 'U' : x.status === 'ttl-exceeded' ? '&' : '.')).join('');
-  print(c, 'Type escape sequence to abort.', `Sending 5, 100-byte ICMP Echos to ${ip}, timeout is 2 seconds:`, marks);
+  print(c, 'Type escape sequence to abort.', `Sending 5, 100-byte ICMP Echos to ${ip}, timeout is 2 seconds:`);
+  c.lines.push(marksLine(marks));
   const pct = Math.round((r.success / 5) * 100);
   if (r.success) {
     const t = r.results.filter((x) => x.status === 'ok').map((x) => x.hops);
@@ -723,6 +724,8 @@ const cmdTrace: Run = (c, a) => {
     const from = h.probes.find((p) => p.from)?.from;
     const cells = h.probes.map((p) => (p.status === 'ok' || p.status === 'ttl-exceeded' ? `${p.hops} msec` : p.status === 'unreachable' ? '!N' : '*'));
     print(c, `  ${String(h.ttl).padStart(2)} ${from ? from + ' ' : ''}${cells.join(' ')}`);
+    // Comme sur IOS : la ligne d'un saut apparaît quand ses 3 sondes sont revenues (3 s par « * »).
+    c.lines[c.lines.length - 1]!.wait = cells.reduce((s, x) => s + (x === '*' ? TIMING.iosTraceTimeout : 100), 0);
   }
   if (cut) tell(c, `Arrêt après ${hops.length} sauts : les sauts suivants (jusqu'à 30) ne répondraient pas non plus.`);
   const last = hops[hops.length - 1];

@@ -45,6 +45,8 @@ const input = () => page.getByLabel('Commande', { exact: true });
 const term = async (cmd: string) => {
   await input().fill(cmd);
   await input().press('Enter');
+  // Ping / traceroute s'affichent au rythme réel : on attend la fin, comme un utilisateur.
+  await page.waitForFunction(() => !document.querySelector('.term[data-busy]'), null, { timeout: 60000 });
 };
 const termText = () => page.locator('.term-out').innerText();
 const prompt = async () => (await page.locator('.prompt').innerText()).trim();
@@ -211,6 +213,16 @@ try {
   await input().fill('conf');
   await page.locator('.key', { hasText: '^C' }).tap();
   check('Ctrl+C efface la ligne en cours', (await input().inputValue()) === '' && (await termText()).includes('conf^C'));
+  // Ping IOS au rythme réel ; Ctrl+C pendant le ping affiche tout de suite la fin.
+  await input().fill('ping 10.9.9.9');
+  await input().press('Enter');
+  await page.waitForTimeout(150);
+  const during = await termText();
+  check('Ping IOS : en cours après 0,15 s (pas instantané)', (await page.locator('.term[data-busy]').count()) === 1 && !during.includes('Success rate'));
+  await page.locator('.key', { hasText: '^C' }).tap();
+  await page.waitForTimeout(100);
+  const after = await termText();
+  check('Ctrl+C pendant le ping : résultat complet affiché tout de suite', (await page.locator('.term[data-busy]').count()) === 0 && after.includes('Success rate') && (await prompt()).endsWith('#'), await prompt());
   // Mauvaise commande, incomplète, ambiguë
   await term('shwo');
   await term('show');

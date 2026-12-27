@@ -333,3 +333,41 @@ describe('laptop', () => {
     expect(text(t.submit('ipconfig'))).toContain('Média déconnecté');
   });
 });
+
+describe('ping au rythme réel (affichage progressif)', () => {
+  it('laptop vers un autre réseau : 1er perdu après 4 s (ARP du routeur), puis une réponse par seconde', () => {
+    const { net } = lan();
+    const lines = new LaptopTerminal(net, 'PC1').submit('ping 192.168.20.10');
+    const probes = lines.filter((l) => /^(Réponse de|Délai d'attente)/.test(l.text));
+    expect(probes).toHaveLength(4);
+    expect(probes[0]!.text).toBe('Délai d\'attente de la demande dépassé.');
+    expect(probes[0]!.wait).toBe(4000);
+    for (const p of probes.slice(1)) {
+      expect(p.text).toMatch(/^Réponse de 192\.168\.20\.10 : octets=32/);
+      expect(p.wait).toBeGreaterThanOrEqual(1000);
+      expect(p.wait).toBeLessThan(1100);
+    }
+    // Le reste (en-tête, statistiques) n'attend pas.
+    expect(lines.filter((l) => l.wait).length).toBe(4);
+    expect(lines.find((l) => l.text.startsWith('Statistiques'))!.wait).toBeUndefined();
+  });
+
+  it('IOS : « .!!!! » apparaît caractère par caractère (« . » = 2 s, « ! » rapide)', () => {
+    const { net } = lan();
+    const t = new IosTerminal({ net, deviceId: 'R1' });
+    const marks = t.submit('ping 192.168.10.11').find((l) => l.text === '.!!!!');
+    expect(marks?.steps).toEqual([[1, 2000], [1, 150], [1, 150], [1, 150], [1, 150]]);
+  });
+
+  it('tracert : chaque sonde s\'affiche à son retour, « * » après 4 s', () => {
+    const { net } = lan();
+    const lines = new LaptopTerminal(net, 'PC1').submit('tracert 192.168.20.10');
+    const hops = lines.filter((l) => l.steps);
+    expect(hops.length).toBeGreaterThan(0);
+    for (const h of hops) {
+      const hidden = h.steps!.reduce((s, [n]) => s + n, 0);
+      expect(h.text.slice(0, h.text.length - hidden)).toMatch(/^ {2}[ \d]\d {2}$/);
+    }
+    expect(hops.some((h) => h.steps!.some(([, w]) => w === 4000))).toBe(true); // 1re sonde perdue (ARP)
+  });
+});
